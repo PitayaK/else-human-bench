@@ -1,0 +1,1323 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Else Human Bench research submission 3.0",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "submission_meta": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": {
+          "enum": ["3.0"]
+        },
+        "submission_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "minLength": 36,
+          "maxLength": 36
+        },
+        "install_dedup_hash": {
+          "type": ["string", "null"],
+          "pattern": "^[0-9a-f]{64}$",
+          "minLength": 64,
+          "maxLength": 64
+        },
+        "os_family": {
+          "enum": ["macos", "windows", "linux", "other"]
+        },
+        "bench_versions": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "l1_revision": {"$ref": "#/definitions/nullableCount"},
+            "metrics_revision": {"$ref": "#/definitions/nullableCount"},
+            "l2_spec_version": {"enum": ["3.0", null]},
+            "l3_rubric_version": {"enum": ["3.0", null]},
+            "scoring_version": {
+              "enum": ["3.0"]
+            }
+          },
+          "required": ["l1_revision", "metrics_revision", "l2_spec_version", "l3_rubric_version", "scoring_version"]
+        },
+        "observation_window": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "since_month": {"$ref": "#/definitions/nullableMonth"},
+            "until_month": {"$ref": "#/definitions/nullableMonth"},
+            "observed_span_days": {"$ref": "#/definitions/nullableCount"}
+          },
+          "required": ["since_month", "until_month", "observed_span_days"]
+        }
+      },
+      "required": ["schema_version", "submission_id", "install_dedup_hash", "os_family", "bench_versions", "observation_window"]
+    },
+    "judge_calibration": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "host_harness": {"$ref": "#/definitions/publicHost"},
+        "execution_mode": {
+          "enum": ["local_cli", "host_subagent", "explicit_api", "unknown", null]
+        },
+        "l2_model": {"$ref": "#/definitions/publicModel"},
+        "l3_model": {"$ref": "#/definitions/publicModel"},
+        "l2_reasoning_effort": {"$ref": "#/definitions/reasoningEffort"},
+        "l3_reasoning_effort": {"$ref": "#/definitions/reasoningEffort"},
+        "canary_suite_id": {
+          "type": ["string", "null"],
+          "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+        },
+        "canary_sha256": {
+          "type": ["string", "null"],
+          "pattern": "^[0-9a-f]{16}$",
+          "minLength": 16,
+          "maxLength": 16
+        },
+        "calibration_status": {
+          "enum": ["calibrated", "partial_calibrated", "uncalibrated", "skipped", "unknown", null]
+        },
+        "l2_canary": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "properties": {
+            "passed": {
+              "type": ["boolean", "null"]
+            },
+            "hard_guards_passed": {
+              "type": ["boolean", "null"]
+            },
+            "valid_cases": {"$ref": "#/definitions/nullableCount"},
+            "total_cases": {"$ref": "#/definitions/nullableCount"},
+            "stage_accuracy": {"$ref": "#/definitions/nullableFraction"},
+            "event_recall": {"$ref": "#/definitions/nullableFraction"},
+            "forbidden_failure_count": {"$ref": "#/definitions/nullableCount"}
+          },
+          "required": [
+            "passed",
+            "hard_guards_passed",
+            "valid_cases",
+            "total_cases",
+            "stage_accuracy",
+            "event_recall",
+            "forbidden_failure_count"
+          ]
+        },
+        "l3_canary": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "properties": {
+            "passed": {
+              "type": ["boolean", "null"]
+            },
+            "hard_guards_passed": {
+              "type": ["boolean", "null"]
+            },
+            "valid_cases": {"$ref": "#/definitions/nullableCount"},
+            "total_cases": {"$ref": "#/definitions/nullableCount"},
+            "verdict_agreement": {"$ref": "#/definitions/nullableFraction"},
+            "leniency_bias": {
+              "type": ["number", "null"],
+              "minimum": -1,
+              "maximum": 1
+            },
+            "guard_failure_count": {"$ref": "#/definitions/nullableCount"}
+          },
+          "required": [
+            "passed",
+            "hard_guards_passed",
+            "valid_cases",
+            "total_cases",
+            "verdict_agreement",
+            "leniency_bias",
+            "guard_failure_count"
+          ]
+        }
+      },
+      "required": [
+        "host_harness", "execution_mode", "l2_model", "l3_model", "l2_reasoning_effort",
+        "l3_reasoning_effort", "canary_suite_id", "canary_sha256", "calibration_status",
+        "l2_canary", "l3_canary"
+      ]
+    },
+    "capability_profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "composite": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "graduation_status": {
+              "enum": [
+                "graduated", "provisional_partial_coverage", "capture_degraded_unscored",
+                "execution_degraded_unscored", "no_valid_checks"
+              ]
+            },
+            "final_score_pct": {"$ref": "#/definitions/nullablePercent"},
+            "reliable_dimensions_count": {"type": "integer", "minimum": 0, "maximum": 5},
+            "blind_spot_dimensions": {
+              "type": "array",
+              "maxItems": 5,
+              "uniqueItems": true,
+              "items": {"enum": ["D1", "D2", "D3", "D4", "D5"]}
+            }
+          },
+          "required": ["graduation_status", "final_score_pct", "reliable_dimensions_count", "blind_spot_dimensions"]
+        },
+        "dimensions": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "D1": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "raw_score_pct": {"$ref": "#/definitions/nullablePercent"},
+                "credit_score_pct": {"$ref": "#/definitions/nullablePercent"},
+                "effective_n": {"$ref": "#/definitions/nullableNumber"},
+                "source_blind_spot": {"type": "boolean"}
+              },
+              "required": ["raw_score_pct", "credit_score_pct", "effective_n", "source_blind_spot"]
+            },
+            "D2": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "raw_score_pct": {"$ref": "#/definitions/nullablePercent"},
+                "credit_score_pct": {"$ref": "#/definitions/nullablePercent"},
+                "effective_n": {"$ref": "#/definitions/nullableNumber"},
+                "source_blind_spot": {"type": "boolean"}
+              },
+              "required": ["raw_score_pct", "credit_score_pct", "effective_n", "source_blind_spot"]
+            },
+            "D3": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "raw_score_pct": {"$ref": "#/definitions/nullablePercent"},
+                "credit_score_pct": {"$ref": "#/definitions/nullablePercent"},
+                "effective_n": {"$ref": "#/definitions/nullableNumber"},
+                "source_blind_spot": {"type": "boolean"}
+              },
+              "required": ["raw_score_pct", "credit_score_pct", "effective_n", "source_blind_spot"]
+            },
+            "D4": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "raw_score_pct": {"$ref": "#/definitions/nullablePercent"},
+                "credit_score_pct": {"$ref": "#/definitions/nullablePercent"},
+                "effective_n": {"$ref": "#/definitions/nullableNumber"},
+                "source_blind_spot": {"type": "boolean"}
+              },
+              "required": ["raw_score_pct", "credit_score_pct", "effective_n", "source_blind_spot"]
+            },
+            "D5": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "raw_score_pct": {"$ref": "#/definitions/nullablePercent"},
+                "credit_score_pct": {"$ref": "#/definitions/nullablePercent"},
+                "effective_n": {"$ref": "#/definitions/nullableNumber"},
+                "source_blind_spot": {"type": "boolean"}
+              },
+              "required": ["raw_score_pct", "credit_score_pct", "effective_n", "source_blind_spot"]
+            }
+          },
+          "required": ["D1", "D2", "D3", "D4", "D5"]
+        },
+        "checks": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "D1-C1": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "strong": {"$ref": "#/definitions/count"},
+                "basic": {"$ref": "#/definitions/count"},
+                "fail": {"$ref": "#/definitions/count"},
+                "excluded_model_only": {"$ref": "#/definitions/count"},
+                "not_triggered_count": {"$ref": "#/definitions/count"},
+                "weighted_strong": {"$ref": "#/definitions/nullableNumber"},
+                "weighted_basic": {"$ref": "#/definitions/nullableNumber"},
+                "weighted_fail": {"$ref": "#/definitions/nullableNumber"},
+                "weight_sq_sum": {"$ref": "#/definitions/nullableNumber"}
+              },
+              "required": [
+                "strong",
+                "basic",
+                "fail",
+                "excluded_model_only",
+                "not_triggered_count",
+                "weighted_strong",
+                "weighted_basic",
+                "weighted_fail",
+                "weight_sq_sum"
+              ]
+            },
+            "D1-C2": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "strong": {"$ref": "#/definitions/count"},
+                "basic": {"$ref": "#/definitions/count"},
+                "fail": {"$ref": "#/definitions/count"},
+                "excluded_model_only": {"$ref": "#/definitions/count"},
+                "not_triggered_count": {"$ref": "#/definitions/count"},
+                "weighted_strong": {"$ref": "#/definitions/nullableNumber"},
+                "weighted_basic": {"$ref": "#/definitions/nullableNumber"},
+                "weighted_fail": {"$ref": "#/definitions/nullableNumber"},
+                "weight_sq_sum": {"$ref": "#/definitions/nullableNumber"}
+              },
+              "required": [
+                "strong",
+                "basic",
+                "fail",
+                "excluded_model_only",
+                "not_triggered_count",
+                "weighted_strong",
+                "weighted_basic",
+                "weighted_fail",
+                "weight_sq_sum"
+              ]
+            },
+            "D1-C3": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "strong": {"$ref": "#/definitions/count"},
+                "basic": {"$ref": "#/definitions/count"},
+                "fail": {"$ref": "#/definitions/count"},
+                "excluded_model_only": {"$ref": "#/definitions/count"},
+                "not_triggered_count": {"$ref": "#/definitions/count"},
+                "weighted_strong": {"$ref": "#/definitions/nullableNumber"},
+                "weighted_basic": {"$ref": "#/definitions/nullableNumber"},
+                "weighted_fail": {"$ref": "#/definitions/nullableNumber"},
+                "weight_sq_sum": {"$ref": "#/definitions/nullableNumber"}
+              },
+              "required": [
+                "strong",
+                "basic",
+                "fail",
+                "excluded_model_only",
+                "not_triggered_count",
+                "weighted_strong",
+                "weighted_basic",
+                "weighted_fail",
+                "weight_sq_sum"
+              ]
+            },
+            "D2-C1": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "strong": {"$ref": "#/definitions/count"},
+                "basic": {"$ref": "#/definitions/count"},
+                "fail": {"$ref": "#/definitions/count"},
+                "excluded_model_only": {"$ref": "#/definitions/count"},
+                "not_triggered_count": {"$ref": "#/definitions/count"},
+                "weighted_strong": {"$ref": "#/definitions/nullableNumber"},
+                "weighted_basic": {"$ref": "#/definitions/nullableNumber"},
+                "weighted_fail": {"$ref": "#/definitions/nullableNumber"},
+                "weight_sq_sum": {"$ref": "#/definitions/nullableNumber"}
+              },
+              "required": [
+                "strong",
+                "basic",
+                "fail",
+                "excluded_model_only",
+                "not_triggered_count",
+                "weighted_strong",
+                "weighted_basic",
+                "weighted_fail",
+                "weight_sq_sum"
+              ]
+            },
+            "D2-C2": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "strong": {"$ref": "#/definitions/count"},
+                "basic": {"$ref": "#/definitions/count"},
+                "fail": {"$ref": "#/definitions/count"},
+                "excluded_model_only": {"$ref": "#/definitions/count"},
+                "not_triggered_count": {"$ref": "#/definitions/count"},
+                "weighted_strong": {"$ref": "#/definitions/nullableNumber"},
+                "weighted_basic": {"$ref": "#/definitions/nullableNumber"},
+                "weighted_fail": {"$ref": "#/definitions/nullableNumber"},
+                "weight_sq_sum": {"$ref": "#/definitions/nullableNumber"}
+              },
+              "required": [
+                "strong",
+                "basic",
+                "fail",
+                "excluded_model_only",
+                "not_triggered_count",
+                "weighted_strong",
+                "weighted_basic",
+                "weighted_fail",
+                "weight_sq_sum"
+              ]
+            },
+            "D2-C3": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "strong": {"$ref": "#/definitions/count"},
+                "basic": {"$ref": "#/definitions/count"},
+                "fail": {"$ref": "#/definitions/count"},
+                "excluded_model_only": {"$ref": "#/definitions/count"},
+                "not_triggered_count": {"$ref": "#/definitions/count"},
+                "weighted_strong": {"$ref": "#/definitions/nullableNumber"},
+                "weighted_basic": {"$ref": "#/definitions/nullableNumber"},
+                "weighted_fail": {"$ref": "#/definitions/nullableNumber"},
+                "weight_sq_sum": {"$ref": "#/definitions/nullableNumber"}
+              },
+              "required": [
+                "strong",
+                "basic",
+                "fail",
+                "excluded_model_only",
+                "not_triggered_count",
+                "weighted_strong",
+                "weighted_basic",
+                "weighted_fail",
+                "weight_sq_sum"
+              ]
+            },
+            "D3-C1": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "strong": {"$ref": "#/definitions/count"},
+                "basic": {"$ref": "#/definitions/count"},
+                "fail": {"$ref": "#/definitions/count"},
+                "excluded_model_only": {"$ref": "#/definitions/count"},
+                "not_triggered_count": {"$ref": "#/definitions/count"},
+                "weighted_strong": {"$ref": "#/definitions/nullableNumber"},
+                "weighted_basic": {"$ref": "#/definitions/nullableNumber"},
+                "weighted_fail": {"$ref": "#/definitions/nullableNumber"},
+                "weight_sq_sum": {"$ref": "#/definitions/nullableNumber"}
+              },
+              "required": [
+                "strong",
+                "basic",
+                "fail",
+                "excluded_model_only",
+                "not_triggered_count",
+                "weighted_strong",
+                "weighted_basic",
+                "weighted_fail",
+                "weight_sq_sum"
+              ]
+            },
+            "D3-C2": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "strong": {"$ref": "#/definitions/count"},
+                "basic": {"$ref": "#/definitions/count"},
+                "fail": {"$ref": "#/definitions/count"},
+                "excluded_model_only": {"$ref": "#/definitions/count"},
+                "not_triggered_count": {"$ref": "#/definitions/count"},
+                "weighted_strong": {"$ref": "#/definitions/nullableNumber"},
+                "weighted_basic": {"$ref": "#/definitions/nullableNumber"},
+                "weighted_fail": {"$ref": "#/definitions/nullableNumber"},
+                "weight_sq_sum": {"$ref": "#/definitions/nullableNumber"}
+              },
+              "required": [
+                "strong",
+                "basic",
+                "fail",
+                "excluded_model_only",
+                "not_triggered_count",
+                "weighted_strong",
+                "weighted_basic",
+                "weighted_fail",
+                "weight_sq_sum"
+              ]
+            },
+            "D3-C3": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "strong": {"$ref": "#/definitions/count"},
+                "basic": {"$ref": "#/definitions/count"},
+                "fail": {"$ref": "#/definitions/count"},
+                "excluded_model_only": {"$ref": "#/definitions/count"},
+                "not_triggered_count": {"$ref": "#/definitions/count"},
+                "weighted_strong": {"$ref": "#/definitions/nullableNumber"},
+                "weighted_basic": {"$ref": "#/definitions/nullableNumber"},
+                "weighted_fail": {"$ref": "#/definitions/nullableNumber"},
+                "weight_sq_sum": {"$ref": "#/definitions/nullableNumber"}
+              },
+              "required": [
+                "strong",
+                "basic",
+                "fail",
+                "excluded_model_only",
+                "not_triggered_count",
+                "weighted_strong",
+                "weighted_basic",
+                "weighted_fail",
+                "weight_sq_sum"
+              ]
+            },
+            "D4-C1": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "strong": {"$ref": "#/definitions/count"},
+                "basic": {"$ref": "#/definitions/count"},
+                "fail": {"$ref": "#/definitions/count"},
+                "excluded_model_only": {"$ref": "#/definitions/count"},
+                "not_triggered_count": {"$ref": "#/definitions/count"},
+                "weighted_strong": {"$ref": "#/definitions/nullableNumber"},
+                "weighted_basic": {"$ref": "#/definitions/nullableNumber"},
+                "weighted_fail": {"$ref": "#/definitions/nullableNumber"},
+                "weight_sq_sum": {"$ref": "#/definitions/nullableNumber"}
+              },
+              "required": [
+                "strong",
+                "basic",
+                "fail",
+                "excluded_model_only",
+                "not_triggered_count",
+                "weighted_strong",
+                "weighted_basic",
+                "weighted_fail",
+                "weight_sq_sum"
+              ]
+            },
+            "D5-C1": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "strong": {"$ref": "#/definitions/count"},
+                "basic": {"$ref": "#/definitions/count"},
+                "fail": {"$ref": "#/definitions/count"},
+                "excluded_model_only": {"$ref": "#/definitions/count"},
+                "not_triggered_count": {"$ref": "#/definitions/count"},
+                "weighted_strong": {"$ref": "#/definitions/nullableNumber"},
+                "weighted_basic": {"$ref": "#/definitions/nullableNumber"},
+                "weighted_fail": {"$ref": "#/definitions/nullableNumber"},
+                "weight_sq_sum": {"$ref": "#/definitions/nullableNumber"}
+              },
+              "required": [
+                "strong",
+                "basic",
+                "fail",
+                "excluded_model_only",
+                "not_triggered_count",
+                "weighted_strong",
+                "weighted_basic",
+                "weighted_fail",
+                "weight_sq_sum"
+              ]
+            },
+            "D5-C2": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "strong": {"$ref": "#/definitions/count"},
+                "basic": {"$ref": "#/definitions/count"},
+                "fail": {"$ref": "#/definitions/count"},
+                "excluded_model_only": {"$ref": "#/definitions/count"},
+                "not_triggered_count": {"$ref": "#/definitions/count"},
+                "weighted_strong": {"$ref": "#/definitions/nullableNumber"},
+                "weighted_basic": {"$ref": "#/definitions/nullableNumber"},
+                "weighted_fail": {"$ref": "#/definitions/nullableNumber"},
+                "weight_sq_sum": {"$ref": "#/definitions/nullableNumber"}
+              },
+              "required": [
+                "strong",
+                "basic",
+                "fail",
+                "excluded_model_only",
+                "not_triggered_count",
+                "weighted_strong",
+                "weighted_basic",
+                "weighted_fail",
+                "weight_sq_sum"
+              ]
+            }
+          },
+          "required": ["D1-C1", "D1-C2", "D1-C3", "D2-C1", "D2-C2", "D2-C3", "D3-C1", "D3-C2", "D3-C3", "D4-C1", "D5-C1", "D5-C2"]
+        },
+        "actor_attribution_counts": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "global": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "human_authored": {"$ref": "#/definitions/count"},
+                "human_selected_ai_proposal": {"$ref": "#/definitions/count"},
+                "human_conditional_delegation": {"$ref": "#/definitions/count"},
+                "upstream_agent_prompt_excluded": {"$ref": "#/definitions/count"},
+                "model_only_uncredited": {"$ref": "#/definitions/count"}
+              },
+              "required": [
+                "human_authored",
+                "human_selected_ai_proposal",
+                "human_conditional_delegation",
+                "upstream_agent_prompt_excluded",
+                "model_only_uncredited"
+              ]
+            },
+            "by_dimension": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "D1": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "human_authored": {"$ref": "#/definitions/count"},
+                    "human_selected_ai_proposal": {"$ref": "#/definitions/count"},
+                    "human_conditional_delegation": {"$ref": "#/definitions/count"},
+                    "upstream_agent_prompt_excluded": {"$ref": "#/definitions/count"},
+                    "model_only_uncredited": {"$ref": "#/definitions/count"}
+                  },
+                  "required": [
+                    "human_authored",
+                    "human_selected_ai_proposal",
+                    "human_conditional_delegation",
+                    "upstream_agent_prompt_excluded",
+                    "model_only_uncredited"
+                  ]
+                },
+                "D2": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "human_authored": {"$ref": "#/definitions/count"},
+                    "human_selected_ai_proposal": {"$ref": "#/definitions/count"},
+                    "human_conditional_delegation": {"$ref": "#/definitions/count"},
+                    "upstream_agent_prompt_excluded": {"$ref": "#/definitions/count"},
+                    "model_only_uncredited": {"$ref": "#/definitions/count"}
+                  },
+                  "required": [
+                    "human_authored",
+                    "human_selected_ai_proposal",
+                    "human_conditional_delegation",
+                    "upstream_agent_prompt_excluded",
+                    "model_only_uncredited"
+                  ]
+                },
+                "D3": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "human_authored": {"$ref": "#/definitions/count"},
+                    "human_selected_ai_proposal": {"$ref": "#/definitions/count"},
+                    "human_conditional_delegation": {"$ref": "#/definitions/count"},
+                    "upstream_agent_prompt_excluded": {"$ref": "#/definitions/count"},
+                    "model_only_uncredited": {"$ref": "#/definitions/count"}
+                  },
+                  "required": [
+                    "human_authored",
+                    "human_selected_ai_proposal",
+                    "human_conditional_delegation",
+                    "upstream_agent_prompt_excluded",
+                    "model_only_uncredited"
+                  ]
+                },
+                "D4": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "human_authored": {"$ref": "#/definitions/count"},
+                    "human_selected_ai_proposal": {"$ref": "#/definitions/count"},
+                    "human_conditional_delegation": {"$ref": "#/definitions/count"},
+                    "upstream_agent_prompt_excluded": {"$ref": "#/definitions/count"},
+                    "model_only_uncredited": {"$ref": "#/definitions/count"}
+                  },
+                  "required": [
+                    "human_authored",
+                    "human_selected_ai_proposal",
+                    "human_conditional_delegation",
+                    "upstream_agent_prompt_excluded",
+                    "model_only_uncredited"
+                  ]
+                },
+                "D5": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "human_authored": {"$ref": "#/definitions/count"},
+                    "human_selected_ai_proposal": {"$ref": "#/definitions/count"},
+                    "human_conditional_delegation": {"$ref": "#/definitions/count"},
+                    "upstream_agent_prompt_excluded": {"$ref": "#/definitions/count"},
+                    "model_only_uncredited": {"$ref": "#/definitions/count"}
+                  },
+                  "required": [
+                    "human_authored",
+                    "human_selected_ai_proposal",
+                    "human_conditional_delegation",
+                    "upstream_agent_prompt_excluded",
+                    "model_only_uncredited"
+                  ]
+                }
+              },
+              "required": ["D1", "D2", "D3", "D4", "D5"]
+            }
+          },
+          "required": ["global", "by_dimension"]
+        },
+        "episode_stage_counts": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "S0": {"$ref": "#/definitions/count"},
+            "S1": {"$ref": "#/definitions/count"},
+            "S2": {"$ref": "#/definitions/count"},
+            "S3": {"$ref": "#/definitions/count"},
+            "S4": {"$ref": "#/definitions/count"},
+            "unscorable_evidence_gap": {"$ref": "#/definitions/count"},
+            "unscorable_input_limit": {"$ref": "#/definitions/count"}
+          }
+        },
+        "event_type_counts": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "framing_request": {"$ref": "#/definitions/count"},
+            "constrained_change": {"$ref": "#/definitions/count"},
+            "unverified_claim_or_tradeoff": {"$ref": "#/definitions/count"},
+            "external_fault_report": {"$ref": "#/definitions/count"},
+            "agent_drift_or_stall": {"$ref": "#/definitions/count"},
+            "delivery_or_release_gate": {"$ref": "#/definitions/count"},
+            "revision_feedback": {"$ref": "#/definitions/count"},
+            "decision_fork": {"$ref": "#/definitions/count"},
+            "method_reuse_opportunity": {"$ref": "#/definitions/count"},
+            "cross_session_handoff": {"$ref": "#/definitions/count"}
+          },
+          "required": [
+            "framing_request",
+            "constrained_change",
+            "unverified_claim_or_tradeoff",
+            "external_fault_report",
+            "agent_drift_or_stall",
+            "delivery_or_release_gate",
+            "revision_feedback",
+            "decision_fork",
+            "method_reuse_opportunity",
+            "cross_session_handoff"
+          ]
+        },
+        "event_arc_counts": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "framing_request": {"$ref": "#/definitions/count"},
+            "constrained_change": {"$ref": "#/definitions/count"},
+            "unverified_claim_or_tradeoff": {"$ref": "#/definitions/count"},
+            "external_fault_report": {"$ref": "#/definitions/count"},
+            "agent_drift_or_stall": {"$ref": "#/definitions/count"},
+            "delivery_or_release_gate": {"$ref": "#/definitions/count"},
+            "revision_feedback": {"$ref": "#/definitions/count"},
+            "decision_fork": {"$ref": "#/definitions/count"},
+            "method_reuse_opportunity": {"$ref": "#/definitions/count"},
+            "cross_session_handoff": {"$ref": "#/definitions/count"}
+          },
+          "required": [
+            "framing_request",
+            "constrained_change",
+            "unverified_claim_or_tradeoff",
+            "external_fault_report",
+            "agent_drift_or_stall",
+            "delivery_or_release_gate",
+            "revision_feedback",
+            "decision_fork",
+            "method_reuse_opportunity",
+            "cross_session_handoff"
+          ]
+        },
+        "weighted_actor_attribution_counts": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "global": {"$ref": "#/definitions/weightedActorCounts"},
+            "by_dimension": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "D1": {"$ref": "#/definitions/weightedActorCounts"},
+                "D2": {"$ref": "#/definitions/weightedActorCounts"},
+                "D3": {"$ref": "#/definitions/weightedActorCounts"},
+                "D4": {"$ref": "#/definitions/weightedActorCounts"},
+                "D5": {"$ref": "#/definitions/weightedActorCounts"}
+              },
+              "required": ["D1", "D2", "D3", "D4", "D5"]
+            }
+          },
+          "required": ["global", "by_dimension"]
+        },
+        "weighted_episode_stage_counts": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "S0": {"$ref": "#/definitions/nullableNumber"},
+            "S1": {"$ref": "#/definitions/nullableNumber"},
+            "S2": {"$ref": "#/definitions/nullableNumber"},
+            "S3": {"$ref": "#/definitions/nullableNumber"},
+            "S4": {"$ref": "#/definitions/nullableNumber"},
+            "unscorable_evidence_gap": {"$ref": "#/definitions/nullableNumber"},
+            "unscorable_input_limit": {"$ref": "#/definitions/nullableNumber"}
+          }
+        },
+        "weighted_event_type_counts": {"$ref": "#/definitions/weightedEventCounts"},
+        "weighted_event_arc_counts": {"$ref": "#/definitions/weightedEventCounts"},
+        "coverage": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "sessions_evaluated": {"$ref": "#/definitions/nullableCount"},
+            "total_turns": {"$ref": "#/definitions/nullableCount"},
+            "scorable_turns": {"$ref": "#/definitions/nullableCount"},
+            "s0_turns": {"$ref": "#/definitions/nullableCount"},
+            "unscorable_evidence_gap_turns": {"$ref": "#/definitions/nullableCount"},
+            "input_limit_turns": {"$ref": "#/definitions/nullableCount"},
+            "input_limit_sessions": {"$ref": "#/definitions/nullableCount"},
+            "d5_blind_spot_sessions": {"$ref": "#/definitions/nullableCount"},
+            "claude_blind_openings": {"$ref": "#/definitions/nullableCount"},
+            "evidence_gap_ratio": {"$ref": "#/definitions/nullableFraction"},
+            "project_blind_excluded_candidates": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "D1-C1": {"$ref": "#/definitions/count"},
+                "D1-C3": {"$ref": "#/definitions/count"}
+              },
+              "required": ["D1-C1", "D1-C3"]
+            },
+            "capture_degraded": {"type": "boolean"},
+            "execution_degraded": {"type": "boolean"},
+            "execution_status": {
+              "enum": ["completed", "partial", "unknown", null]
+            },
+            "full_snapshot_gap_stats": {"$ref": "#/definitions/fullSnapshot"},
+            "sampling": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "policy": {
+                  "enum": ["full_scorable", "stratified", "stratified_sessions", "unknown", null]
+                },
+                "total_snapshot_sessions": {"$ref": "#/definitions/nullableCount"},
+                "total_scorable_sessions": {"$ref": "#/definitions/nullableCount"},
+                "sampled_sessions": {"$ref": "#/definitions/nullableCount"},
+                "completed_sessions": {"$ref": "#/definitions/nullableCount"},
+                "weighted": {"type": "boolean"},
+                "filtered_run": {"type": "boolean"},
+                "episodes": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "total_episodes": {"$ref": "#/definitions/nullableCount"},
+                    "eligible_episodes": {"$ref": "#/definitions/nullableCount"},
+                    "selected_episodes": {"$ref": "#/definitions/nullableCount"},
+                    "completed_episodes": {"$ref": "#/definitions/nullableCount"}
+                  },
+                  "required": ["total_episodes", "eligible_episodes", "selected_episodes", "completed_episodes"]
+                },
+                "dimension_coverage": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "D1": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "eligible": {"$ref": "#/definitions/nullableCount"},
+                        "selected": {"$ref": "#/definitions/nullableCount"}
+                      },
+                      "required": ["eligible", "selected"]
+                    },
+                    "D2": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "eligible": {"$ref": "#/definitions/nullableCount"},
+                        "selected": {"$ref": "#/definitions/nullableCount"}
+                      },
+                      "required": ["eligible", "selected"]
+                    },
+                    "D3": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "eligible": {"$ref": "#/definitions/nullableCount"},
+                        "selected": {"$ref": "#/definitions/nullableCount"}
+                      },
+                      "required": ["eligible", "selected"]
+                    },
+                    "D4": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "eligible": {"$ref": "#/definitions/nullableCount"},
+                        "selected": {"$ref": "#/definitions/nullableCount"}
+                      },
+                      "required": ["eligible", "selected"]
+                    },
+                    "D5": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "eligible": {"$ref": "#/definitions/nullableCount"},
+                        "selected": {"$ref": "#/definitions/nullableCount"}
+                      },
+                      "required": ["eligible", "selected"]
+                    }
+                  }
+                }
+              },
+              "required": [
+                "policy",
+                "total_snapshot_sessions",
+                "total_scorable_sessions",
+                "sampled_sessions",
+                "completed_sessions",
+                "weighted",
+                "filtered_run",
+                "episodes",
+                "dimension_coverage"
+              ]
+            },
+            "execution": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "l2_requested_sessions": {"$ref": "#/definitions/nullableCount"},
+                "l2_completed_sessions": {"$ref": "#/definitions/nullableCount"},
+                "l2_failed_sessions": {"$ref": "#/definitions/nullableCount"},
+                "l2_failure_ratio": {"$ref": "#/definitions/nullableFraction"},
+                "l2_planned_windows": {"$ref": "#/definitions/nullableCount"},
+                "l2_completed_windows": {"$ref": "#/definitions/nullableCount"},
+                "l3_selected_episodes": {"$ref": "#/definitions/nullableCount"},
+                "l3_completed_episodes": {"$ref": "#/definitions/nullableCount"},
+                "l3_failed_episodes": {"$ref": "#/definitions/nullableCount"},
+                "affected_sessions": {"$ref": "#/definitions/nullableCount"},
+                "l3_execution_gap_ratio": {"$ref": "#/definitions/nullableFraction"},
+                "gap_ratio": {"$ref": "#/definitions/nullableFraction"}
+              }
+            }
+          },
+          "required": [
+            "sessions_evaluated",
+            "total_turns",
+            "scorable_turns",
+            "s0_turns",
+            "unscorable_evidence_gap_turns",
+            "input_limit_turns",
+            "input_limit_sessions",
+            "d5_blind_spot_sessions",
+            "claude_blind_openings",
+            "evidence_gap_ratio",
+            "project_blind_excluded_candidates",
+            "capture_degraded",
+            "execution_degraded",
+            "execution_status",
+            "full_snapshot_gap_stats",
+            "sampling",
+            "execution"
+          ]
+        }
+      },
+      "required": [
+        "composite",
+        "dimensions",
+        "checks",
+        "actor_attribution_counts",
+        "episode_stage_counts",
+        "event_type_counts",
+        "event_arc_counts",
+        "weighted_actor_attribution_counts",
+        "weighted_episode_stage_counts",
+        "weighted_event_type_counts",
+        "weighted_event_arc_counts",
+        "coverage"
+      ]
+    },
+    "telemetry_m_summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["M1"],
+      "properties": {
+        "M1": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "active_days": {"$ref": "#/definitions/nullableCount"},
+            "substantive_active_days": {"$ref": "#/definitions/nullableCount"},
+            "session_start_days": {"$ref": "#/definitions/nullableCount"},
+            "sessions_total": {"$ref": "#/definitions/nullableCount"},
+            "substantive_sessions_count": {"$ref": "#/definitions/nullableCount"},
+            "multi_turn_substantive_count": {"$ref": "#/definitions/nullableCount"},
+            "human_turns_total": {"$ref": "#/definitions/nullableCount"},
+            "attempted_steps": {"$ref": "#/definitions/nullableCount"},
+            "successful_steps": {"$ref": "#/definitions/nullableCount"},
+            "error_steps": {"$ref": "#/definitions/nullableCount"},
+            "session_depth_counts": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "1": {"$ref": "#/definitions/nullableCount"},
+                "2-5": {"$ref": "#/definitions/nullableCount"},
+                "6-20": {"$ref": "#/definitions/nullableCount"},
+                "21+": {"$ref": "#/definitions/nullableCount"}
+              },
+              "required": ["1", "2-5", "6-20", "21+"]
+            },
+            "tool_use_sessions": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "confirmed_used": {"$ref": "#/definitions/nullableCount"},
+                "confirmed_unused": {"$ref": "#/definitions/nullableCount"},
+                "unknown": {"$ref": "#/definitions/nullableCount"}
+              },
+              "required": ["confirmed_used", "confirmed_unused", "unknown"]
+            },
+            "token_usage": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "total_tokens": {"$ref": "#/definitions/nullableCount"},
+                "priced_tokens": {"$ref": "#/definitions/nullableCount"},
+                "unpriced_tokens": {"$ref": "#/definitions/nullableCount"},
+                "priced_subtotal_usd": {"$ref": "#/definitions/nullableNumber"},
+                "exact_split_shares": {
+                  "type": ["object", "null"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "input_tokens": {"$ref": "#/definitions/nullableFraction"},
+                    "cache_read_tokens": {"$ref": "#/definitions/nullableFraction"},
+                    "cache_write_tokens": {"$ref": "#/definitions/nullableFraction"},
+                    "output_tokens": {"$ref": "#/definitions/nullableFraction"}
+                  }
+                },
+                "coverage": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "sessions_total": {"$ref": "#/definitions/nullableCount"},
+                    "sessions_with_observed_usage": {"$ref": "#/definitions/nullableCount"},
+                    "sessions_without_observed_usage": {"$ref": "#/definitions/nullableCount"},
+                    "sessions_with_session_only_usage": {"$ref": "#/definitions/nullableCount"},
+                    "observed_turns": {"$ref": "#/definitions/nullableCount"},
+                    "total_turns": {"$ref": "#/definitions/nullableCount"}
+                  },
+                  "required": [
+                    "sessions_total", "sessions_with_observed_usage", "sessions_without_observed_usage",
+                    "sessions_with_session_only_usage", "observed_turns", "total_turns"
+                  ]
+                },
+                "top_models": {
+                  "type": "array",
+                  "maxItems": 8,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "model": {"$ref": "#/definitions/publicModel"},
+                      "token_share_pct": {"$ref": "#/definitions/nullablePercent"}
+                    },
+                    "required": ["model", "token_share_pct"]
+                  }
+                }
+              }
+            },
+            "by_client": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "antigravity_app": {"$ref": "#/definitions/clientUsage"},
+                "chatgpt": {"$ref": "#/definitions/clientUsage"},
+                "claude_chat": {"$ref": "#/definitions/clientUsage"},
+                "claude_code": {"$ref": "#/definitions/clientUsage"},
+                "claude_cowork": {"$ref": "#/definitions/clientUsage"},
+                "codex": {"$ref": "#/definitions/clientUsage"},
+                "copilot_cli": {"$ref": "#/definitions/clientUsage"},
+                "cue": {"$ref": "#/definitions/clientUsage"},
+                "cursor": {"$ref": "#/definitions/clientUsage"},
+                "deepseek_dsh": {"$ref": "#/definitions/clientUsage"},
+                "doubao_web": {"$ref": "#/definitions/clientUsage"},
+                "doubao_work": {"$ref": "#/definitions/clientUsage"},
+                "gemini_desktop": {"$ref": "#/definitions/clientUsage"},
+                "gemini_export": {"$ref": "#/definitions/clientUsage"},
+                "kimi_code": {"$ref": "#/definitions/clientUsage"},
+                "manus": {"$ref": "#/definitions/clientUsage"},
+                "openclaw": {"$ref": "#/definitions/clientUsage"},
+                "opencode": {"$ref": "#/definitions/clientUsage"},
+                "other": {"$ref": "#/definitions/clientUsage"},
+                "perplexity_web": {"$ref": "#/definitions/clientUsage"},
+                "qclaw": {"$ref": "#/definitions/clientUsage"},
+                "qoder": {"$ref": "#/definitions/clientUsage"},
+                "qwen_code": {"$ref": "#/definitions/clientUsage"},
+                "qwen_work": {"$ref": "#/definitions/clientUsage"},
+                "workbuddy": {"$ref": "#/definitions/clientUsage"}
+              }
+            },
+            "clients_present": {
+              "type": "array",
+              "maxItems": 25,
+              "uniqueItems": true,
+              "items": {
+                "enum": [
+                  "antigravity_app",
+                  "chatgpt",
+                  "claude_chat",
+                  "claude_code",
+                  "claude_cowork",
+                  "codex",
+                  "copilot_cli",
+                  "cue",
+                  "cursor",
+                  "deepseek_dsh",
+                  "doubao_web",
+                  "doubao_work",
+                  "gemini_desktop",
+                  "gemini_export",
+                  "kimi_code",
+                  "manus",
+                  "openclaw",
+                  "opencode",
+                  "other",
+                  "perplexity_web",
+                  "qclaw",
+                  "qoder",
+                  "qwen_code",
+                  "qwen_work",
+                  "workbuddy"
+                ]
+              }
+            }
+          }
+        },
+        "M2": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "complete_runs": {"$ref": "#/definitions/nullableCount"},
+            "complete_run_inputs": {"$ref": "#/definitions/nullableCount"},
+            "complete_run_steps": {"$ref": "#/definitions/nullableCount"},
+            "total_inputs": {"$ref": "#/definitions/nullableCount"},
+            "max_steps_per_run": {"$ref": "#/definitions/nullableCount"},
+            "confirmed_zero_step_runs": {"$ref": "#/definitions/nullableCount"},
+            "lower_bound_only_runs": {"$ref": "#/definitions/nullableCount"},
+            "unknown_step_runs": {"$ref": "#/definitions/nullableCount"},
+            "median_steps_per_run": {"$ref": "#/definitions/nullableNumber"},
+            "p90_steps_per_run": {"$ref": "#/definitions/nullableNumber"}
+          }
+        },
+        "M3": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "distinct_workspace_count": {"$ref": "#/definitions/nullableCount"},
+            "repeated_workspace_count_3plus": {"$ref": "#/definitions/nullableCount"},
+            "sessions_without_workspace": {"$ref": "#/definitions/nullableCount"},
+            "sessions_with_observed_writes": {"$ref": "#/definitions/nullableCount"},
+            "locatable_write_operations": {"$ref": "#/definitions/nullableCount"},
+            "material_session_counts": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "backend_code": {"$ref": "#/definitions/nullableCount"},
+                "frontend_ui": {"$ref": "#/definitions/nullableCount"},
+                "docs_content": {"$ref": "#/definitions/nullableCount"},
+                "config_scripts": {"$ref": "#/definitions/nullableCount"},
+                "data_tables": {"$ref": "#/definitions/nullableCount"},
+                "media_design": {"$ref": "#/definitions/nullableCount"},
+                "other": {"$ref": "#/definitions/nullableCount"}
+              }
+            },
+            "file_ops_domain_counts": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "backend_code": {"$ref": "#/definitions/nullableCount"},
+                "frontend_ui": {"$ref": "#/definitions/nullableCount"},
+                "docs_content": {"$ref": "#/definitions/nullableCount"},
+                "config_scripts": {"$ref": "#/definitions/nullableCount"},
+                "data_tables": {"$ref": "#/definitions/nullableCount"},
+                "media_design": {"$ref": "#/definitions/nullableCount"},
+                "other": {"$ref": "#/definitions/nullableCount"}
+              }
+            }
+          }
+        },
+        "M4": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "interleaved_session_count": {"$ref": "#/definitions/nullableCount"},
+            "sortable_sessions_count": {"$ref": "#/definitions/nullableCount"},
+            "typical_concurrent_agents": {"$ref": "#/definitions/nullableCount"},
+            "peak_concurrent_agents": {"$ref": "#/definitions/nullableCount"},
+            "sessions_with_execution_intervals": {"$ref": "#/definitions/nullableCount"},
+            "observed_execution_seconds": {"$ref": "#/definitions/nullableNumber"},
+            "observed_parallel_seconds": {"$ref": "#/definitions/nullableNumber"}
+          }
+        },
+        "M5": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "distinct_assets_maintained": {"$ref": "#/definitions/nullableCount"},
+            "asset_write_operations": {"$ref": "#/definitions/nullableCount"},
+            "asset_maintenance_sessions": {"$ref": "#/definitions/nullableCount"},
+            "assets_reused_later": {"$ref": "#/definitions/nullableCount"},
+            "assets_not_reused_visible": {"$ref": "#/definitions/nullableCount"},
+            "assets_insufficient_followup": {"$ref": "#/definitions/nullableCount"},
+            "method_invocation_sessions": {"$ref": "#/definitions/nullableCount"},
+            "human_requested_method_sessions": {"$ref": "#/definitions/nullableCount"},
+            "human_requested_and_observed_sessions": {"$ref": "#/definitions/nullableCount"},
+            "explicit_handoff_sessions": {"$ref": "#/definitions/nullableCount"},
+            "explicit_handoff_denominator": {"$ref": "#/definitions/nullableCount"},
+            "method_invocation_unknown_sessions": {"$ref": "#/definitions/nullableCount"},
+            "explicit_handoff_unknown_sessions": {"$ref": "#/definitions/nullableCount"},
+            "method_sessions_by_initiator": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "human": {"$ref": "#/definitions/nullableCount"},
+                "agent": {"$ref": "#/definitions/nullableCount"},
+                "unknown": {"$ref": "#/definitions/nullableCount"}
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "required": ["submission_meta", "judge_calibration", "capability_profile", "telemetry_m_summary"],
+  "definitions": {
+    "nullableMonth": {
+      "type": ["string", "null"],
+      "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$",
+      "minLength": 7,
+      "maxLength": 7
+    },
+    "count": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
+    "nullableCount": {
+      "type": ["integer", "null"],
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "nullableNumber": {
+      "type": ["number", "null"],
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "nullableFraction": {
+      "type": ["number", "null"],
+      "minimum": 0,
+      "maximum": 1
+    },
+    "nullablePercent": {
+      "type": ["number", "null"],
+      "minimum": 0,
+      "maximum": 100
+    },
+    "publicHost": {
+      "enum": [
+        "antigravity",
+        "antigravity_app",
+        "claude_code",
+        "claude_cowork",
+        "codex",
+        "codex_cli",
+        "codex_app",
+        "copilot_cli",
+        "cursor",
+        "gui_agent",
+        "opencode",
+        "qwen_code",
+        "other",
+        null
+      ]
+    },
+    "publicModel": {
+      "type": ["string", "null"],
+      "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "reasoningEffort": {
+      "enum": ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", null]
+    },
+    "clientUsage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "sessions": {"$ref": "#/definitions/count"},
+        "human_turns": {"$ref": "#/definitions/nullableCount"}
+      },
+      "required": ["sessions", "human_turns"]
+    },
+    "weightedActorCounts": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "human_authored": {"$ref": "#/definitions/nullableNumber"},
+        "human_selected_ai_proposal": {"$ref": "#/definitions/nullableNumber"},
+        "human_conditional_delegation": {"$ref": "#/definitions/nullableNumber"},
+        "upstream_agent_prompt_excluded": {"$ref": "#/definitions/nullableNumber"},
+        "model_only_uncredited": {"$ref": "#/definitions/nullableNumber"}
+      },
+      "required": [
+        "human_authored",
+        "human_selected_ai_proposal",
+        "human_conditional_delegation",
+        "upstream_agent_prompt_excluded",
+        "model_only_uncredited"
+      ]
+    },
+    "weightedEventCounts": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "framing_request": {"$ref": "#/definitions/nullableNumber"},
+        "constrained_change": {"$ref": "#/definitions/nullableNumber"},
+        "unverified_claim_or_tradeoff": {"$ref": "#/definitions/nullableNumber"},
+        "external_fault_report": {"$ref": "#/definitions/nullableNumber"},
+        "agent_drift_or_stall": {"$ref": "#/definitions/nullableNumber"},
+        "delivery_or_release_gate": {"$ref": "#/definitions/nullableNumber"},
+        "revision_feedback": {"$ref": "#/definitions/nullableNumber"},
+        "decision_fork": {"$ref": "#/definitions/nullableNumber"},
+        "method_reuse_opportunity": {"$ref": "#/definitions/nullableNumber"},
+        "cross_session_handoff": {"$ref": "#/definitions/nullableNumber"}
+      },
+      "required": [
+        "framing_request",
+        "constrained_change",
+        "unverified_claim_or_tradeoff",
+        "external_fault_report",
+        "agent_drift_or_stall",
+        "delivery_or_release_gate",
+        "revision_feedback",
+        "decision_fork",
+        "method_reuse_opportunity",
+        "cross_session_handoff"
+      ]
+    },
+    "fullSnapshot": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {
+        "non_noise_sessions": {"$ref": "#/definitions/nullableCount"},
+        "total_turns": {"$ref": "#/definitions/nullableCount"},
+        "gap_turns": {"$ref": "#/definitions/nullableCount"}
+      },
+      "required": ["non_noise_sessions", "total_turns", "gap_turns"]
+    }
+  }
+}

@@ -1,0 +1,215 @@
+{
+  "method": "native-api-historical-usd-v1",
+  "as_of": "2026-11-26",
+  "currency": "USD",
+  "unit": "USD_per_native_token",
+  "models": {
+    "moonshotai/kimi-k2.7-code": {
+      "periods": [
+        {
+          "valid_from": "2026-06-12T23:21:11Z",
+          "valid_until": "2026-11-27T00:00:00Z",
+          "source_url": "https://platform.kimi.ai/docs/pricing/chat-k27-code",
+          "additional_sources": [
+            "https://web.archive.org/web/20260612232111/https://platform.kimi.ai/docs/pricing/chat-k27-code",
+            "https://www.kimi.ai/resources/kimi-k2-7-code-pricing",
+            "https://www.kimi.com/code/docs/en/kimi-code/whats-new.html"
+          ],
+          "pricing": {
+            "prompt": "0.00000095",
+            "completion": "0.000004",
+            "input_cache_read": "0.00000019"
+          }
+        }
+      ]
+    },
+    "moonshotai/kimi-k3": {
+      "periods": [
+        {
+          "valid_from": "2026-07-17T00:00:00Z",
+          "valid_until": "2026-09-28T10:31:00Z",
+          "source_url": "https://www.kimi.com/en/blog/kimi-k3",
+          "additional_sources": [
+            "https://www.kimi.com/code/docs/en/kimi-code/whats-new.html",
+            "https://web.archive.org/web/20260717032544/https://platform.kimi.ai/docs/pricing/chat-k3",
+            "https://forum.moonshot.ai/t/kimi-k3-is-here-our-most-capable-model/480"
+          ],
+          "pricing": {
+            "prompt": "0.000003",
+            "completion": "0.000015",
+            "input_cache_read": "0.0000003"
+          }
+        },
+        {
+          "valid_from": "2026-09-28T10:31:00Z",
+          "valid_until": "2026-11-27T00:00:00Z",
+          "source_url": "https://forum.moonshot.ai/t/context-caching-upgrade-5-min-1-hour-ttl-options/613",
+          "additional_sources": [
+            "https://web.archive.org/web/20260928103100/https://platform.kimi.ai/docs/pricing/chat",
+            "https://www.kimi.ai/academy/best-practices-for-context-caching",
+            "https://platform.kimi.ai/docs/pricing/chat"
+          ],
+          "pricing": {
+            "prompt": "0.000003",
+            "completion": "0.000015",
+            "input_cache_read": "0.0000003",
+            "input_cache_write": "0.000003",
+            "input_cache_write_1h": "0.000006"
+          }
+        }
+      ]
+    },
+    "moonshotai/kimi-k3.1-pro": {
+      "periods": [
+        {
+          "valid_from": "2026-10-24T10:34:27Z",
+          "valid_until": "2026-11-27T00:00:00Z",
+          "source_url": "https://www.kimi.ai/resources/kimi-k3-1-pro-pricing",
+          "additional_sources": [
+            "https://web.archive.org/web/20261024103427/https://platform.kimi.ai/docs/pricing/chat",
+            "https://www.kimi.com/en/blog/kimi-k3-1-pro",
+            "https://platform.kimi.ai/docs/pricing/chat"
+          ],
+          "pricing": {
+            "prompt": "0.000002",
+            "completion": "0.00001",
+            "input_cache_read": "0.0000002",
+            "input_cache_write": "0.000002",
+            "input_cache_write_1h": "0.000004"
+          }
+        }
+      ]
+    },
+    "moonshotai/kimi-k3.1-pro-highspeed": {
+      "periods": [
+        {
+          "valid_from": "2026-10-24T10:34:27Z",
+          "valid_until": "2026-11-27T00:00:00Z",
+          "source_url": "https://www.kimi.ai/resources/kimi-k3-1-pro-pricing",
+          "additional_sources": [
+            "https://web.archive.org/web/20261024103427/https://platform.kimi.ai/docs/pricing/chat",
+            "https://www.kimi.com/en/blog/kimi-k3-1-pro",
+            "https://platform.kimi.ai/docs/pricing/chat"
+          ],
+          "pricing": {
+            "prompt": "0.000004",
+            "completion": "0.00002",
+            "input_cache_read": "0.0000002",
+            "input_cache_write": "0.000004",
+            "input_cache_write_1h": "0.000008"
+          }
+        }
+      ]
+    }
+  },
+  "aliases": {
+    "kimi-k2.7-code": "moonshotai/kimi-k2.7-code",
+    "kimi-k3": "moonshotai/kimi-k3",
+    "kimi-k3.1-pro": "moonshotai/kimi-k3.1-pro",
+    "kimi-k3.1-pro-highspeed": "moonshotai/kimi-k3.1-pro-highspeed"
+  },
+  "dated_aliases": {
+    "k3": [
+      {
+        "model_id": "moonshotai/kimi-k3",
+        "valid_from": "2026-07-17T00:00:00Z",
+        "valid_until": "2026-11-27T00:00:00Z",
+        "clients": [
+          "kimi_code"
+        ],
+        "requires_thinking": true,
+        "source_url": "https://www.kimi.com/code/docs/en/kimi-code/models.html"
+      }
+    ],
+    "kimi-code/k3": [
+      {
+        "model_id": "moonshotai/kimi-k3",
+        "valid_from": "2026-07-17T00:00:00Z",
+        "valid_until": "2026-11-27T00:00:00Z",
+        "clients": [
+          "kimi_code"
+        ],
+        "requires_thinking": true,
+        "source_url": "https://www.kimi.com/code/docs/en/kimi-code/models.html"
+      }
+    ],
+    "k3.1-pro": [
+      {
+        "model_id": "moonshotai/kimi-k3.1-pro",
+        "valid_from": "2026-10-24T10:34:27Z",
+        "valid_until": "2026-11-27T00:00:00Z",
+        "clients": [
+          "kimi_code"
+        ],
+        "requires_thinking": false,
+        "source_url": "https://www.kimi.com/code/docs/en/kimi-code/models.html"
+      }
+    ],
+    "kimi-code/k3.1-pro": [
+      {
+        "model_id": "moonshotai/kimi-k3.1-pro",
+        "valid_from": "2026-10-24T10:34:27Z",
+        "valid_until": "2026-11-27T00:00:00Z",
+        "clients": [
+          "kimi_code"
+        ],
+        "requires_thinking": false,
+        "source_url": "https://www.kimi.com/code/docs/en/kimi-code/models.html"
+      }
+    ],
+    "k3.1-pro-highspeed": [
+      {
+        "model_id": "moonshotai/kimi-k3.1-pro-highspeed",
+        "valid_from": "2026-10-24T10:34:27Z",
+        "valid_until": "2026-11-27T00:00:00Z",
+        "clients": [
+          "kimi_code"
+        ],
+        "requires_thinking": false,
+        "source_url": "https://www.kimi.com/code/docs/en/kimi-code/models.html"
+      }
+    ],
+    "kimi-code/k3.1-pro-highspeed": [
+      {
+        "model_id": "moonshotai/kimi-k3.1-pro-highspeed",
+        "valid_from": "2026-10-24T10:34:27Z",
+        "valid_until": "2026-11-27T00:00:00Z",
+        "clients": [
+          "kimi_code"
+        ],
+        "requires_thinking": false,
+        "source_url": "https://www.kimi.com/code/docs/en/kimi-code/models.html"
+      }
+    ],
+    "kimi-for-coding": [
+      {
+        "model_id": "moonshotai/kimi-k2.7-code",
+        "valid_from": "2026-06-12T23:21:11Z",
+        "valid_until": "2026-09-10T00:00:00Z",
+        "clients": [
+          "kimi_code"
+        ],
+        "requires_thinking": true,
+        "source_url": "https://www.kimi.com/code/docs/en/kimi-code/whats-new.html"
+      }
+    ],
+    "kimi-code/kimi-for-coding": [
+      {
+        "model_id": "moonshotai/kimi-k2.7-code",
+        "valid_from": "2026-06-12T23:21:11Z",
+        "valid_until": "2026-09-10T00:00:00Z",
+        "clients": [
+          "kimi_code"
+        ],
+        "requires_thinking": true,
+        "source_url": "https://www.kimi.com/code/docs/en/kimi-code/whats-new.html"
+      }
+    ]
+  },
+  "coverage_notes": [
+    "Dates on archived official Kimi API pages are observation timestamps. The intervals start at the first verified evidence or the first full UTC day after a dated launch. A file stored or checked later does not set the historical price.",
+    "The K3 launch listed cache hit, miss, and output prices. Separate 5-minute and 1-hour cache write rates are first included from the verified September 28 rate card.",
+    "Kimi Code k3-256k is a distinct membership variant. The reviewed official USD API catalog has no corresponding 256K SKU.",
+    "Kimi Code changed kimi-for-coding to K2.8 Preview in September. The date-only switch has a conservative gap; there is no assumed first-party public K2.8 price or fallback price when thinking or alias identity is unknown."
+  ]
+}

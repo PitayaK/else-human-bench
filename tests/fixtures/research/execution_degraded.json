@@ -1,0 +1,444 @@
+{
+  "submission_meta": {
+    "schema_version": "3.0",
+    "submission_id": "00000000-0000-4000-8000-000000000004",
+    "os_family": "macos",
+    "bench_versions": {
+      "l1_revision": 4,
+      "metrics_revision": 3,
+      "l2_spec_version": "3.0",
+      "l3_rubric_version": "3.0",
+      "scoring_version": "3.0"
+    },
+    "observation_window": {
+      "since_month": "2026-01",
+      "until_month": "2026-06",
+      "observed_span_days": 30
+    },
+    "install_dedup_hash": "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2"
+  },
+  "judge_calibration": {
+    "host_harness": "claude_code",
+    "execution_mode": "local_cli",
+    "l2_model": "haiku",
+    "l3_model": "sonnet",
+    "calibration_status": "calibrated",
+    "l2_canary": null,
+    "l3_canary": null,
+    "l2_reasoning_effort": null,
+    "l3_reasoning_effort": "high",
+    "canary_suite_id": "synthetic-canary-20-v2",
+    "canary_sha256": "a51fcab32bb9bb05"
+  },
+  "capability_profile": {
+    "composite": {
+      "graduation_status": "execution_degraded_unscored",
+      "final_score_pct": null,
+      "reliable_dimensions_count": 0,
+      "blind_spot_dimensions": []
+    },
+    "dimensions": {
+      "D1": {
+        "raw_score_pct": null,
+        "source_blind_spot": false,
+        "credit_score_pct": 0,
+        "effective_n": 0
+      },
+      "D2": {
+        "raw_score_pct": null,
+        "source_blind_spot": false,
+        "credit_score_pct": 0,
+        "effective_n": 0
+      },
+      "D3": {
+        "raw_score_pct": null,
+        "source_blind_spot": false,
+        "credit_score_pct": 0,
+        "effective_n": 0
+      },
+      "D4": {
+        "raw_score_pct": null,
+        "source_blind_spot": false,
+        "credit_score_pct": 87.5,
+        "effective_n": 7
+      },
+      "D5": {
+        "raw_score_pct": null,
+        "source_blind_spot": false,
+        "credit_score_pct": 0,
+        "effective_n": 0
+      }
+    },
+    "checks": {
+      "D1-C1": {
+        "strong": 0,
+        "basic": 0,
+        "fail": 0,
+        "excluded_model_only": 0,
+        "not_triggered_count": 0,
+        "weighted_strong": 0,
+        "weighted_basic": 0,
+        "weighted_fail": 0,
+        "weight_sq_sum": 0
+      },
+      "D1-C2": {
+        "strong": 0,
+        "basic": 0,
+        "fail": 0,
+        "excluded_model_only": 0,
+        "not_triggered_count": 0,
+        "weighted_strong": 0,
+        "weighted_basic": 0,
+        "weighted_fail": 0,
+        "weight_sq_sum": 0
+      },
+      "D1-C3": {
+        "strong": 0,
+        "basic": 0,
+        "fail": 0,
+        "excluded_model_only": 0,
+        "not_triggered_count": 0,
+        "weighted_strong": 0,
+        "weighted_basic": 0,
+        "weighted_fail": 0,
+        "weight_sq_sum": 0
+      },
+      "D2-C1": {
+        "strong": 0,
+        "basic": 0,
+        "fail": 0,
+        "excluded_model_only": 0,
+        "not_triggered_count": 0,
+        "weighted_strong": 0,
+        "weighted_basic": 0,
+        "weighted_fail": 0,
+        "weight_sq_sum": 0
+      },
+      "D2-C2": {
+        "strong": 0,
+        "basic": 0,
+        "fail": 0,
+        "excluded_model_only": 0,
+        "not_triggered_count": 0,
+        "weighted_strong": 0,
+        "weighted_basic": 0,
+        "weighted_fail": 0,
+        "weight_sq_sum": 0
+      },
+      "D2-C3": {
+        "strong": 0,
+        "basic": 0,
+        "fail": 0,
+        "excluded_model_only": 0,
+        "not_triggered_count": 0,
+        "weighted_strong": 0,
+        "weighted_basic": 0,
+        "weighted_fail": 0,
+        "weight_sq_sum": 0
+      },
+      "D3-C1": {
+        "strong": 0,
+        "basic": 0,
+        "fail": 0,
+        "excluded_model_only": 0,
+        "not_triggered_count": 0,
+        "weighted_strong": 0,
+        "weighted_basic": 0,
+        "weighted_fail": 0,
+        "weight_sq_sum": 0
+      },
+      "D3-C2": {
+        "strong": 0,
+        "basic": 0,
+        "fail": 0,
+        "excluded_model_only": 0,
+        "not_triggered_count": 0,
+        "weighted_strong": 0,
+        "weighted_basic": 0,
+        "weighted_fail": 0,
+        "weight_sq_sum": 0
+      },
+      "D3-C3": {
+        "strong": 0,
+        "basic": 0,
+        "fail": 0,
+        "excluded_model_only": 0,
+        "not_triggered_count": 0,
+        "weighted_strong": 0,
+        "weighted_basic": 0,
+        "weighted_fail": 0,
+        "weight_sq_sum": 0
+      },
+      "D4-C1": {
+        "strong": 7,
+        "basic": 0,
+        "fail": 0,
+        "excluded_model_only": 0,
+        "not_triggered_count": 0,
+        "weighted_strong": 7,
+        "weighted_basic": 0,
+        "weighted_fail": 0,
+        "weight_sq_sum": 7
+      },
+      "D5-C1": {
+        "strong": 0,
+        "basic": 0,
+        "fail": 0,
+        "excluded_model_only": 0,
+        "not_triggered_count": 0,
+        "weighted_strong": 0,
+        "weighted_basic": 0,
+        "weighted_fail": 0,
+        "weight_sq_sum": 0
+      },
+      "D5-C2": {
+        "strong": 0,
+        "basic": 0,
+        "fail": 0,
+        "excluded_model_only": 0,
+        "not_triggered_count": 0,
+        "weighted_strong": 0,
+        "weighted_basic": 0,
+        "weighted_fail": 0,
+        "weight_sq_sum": 0
+      }
+    },
+    "actor_attribution_counts": {
+      "global": {
+        "human_authored": 7,
+        "human_selected_ai_proposal": 0,
+        "human_conditional_delegation": 0,
+        "upstream_agent_prompt_excluded": 0,
+        "model_only_uncredited": 0
+      },
+      "by_dimension": {
+        "D1": {
+          "human_authored": 0,
+          "human_selected_ai_proposal": 0,
+          "human_conditional_delegation": 0,
+          "upstream_agent_prompt_excluded": 0,
+          "model_only_uncredited": 0
+        },
+        "D2": {
+          "human_authored": 0,
+          "human_selected_ai_proposal": 0,
+          "human_conditional_delegation": 0,
+          "upstream_agent_prompt_excluded": 0,
+          "model_only_uncredited": 0
+        },
+        "D3": {
+          "human_authored": 0,
+          "human_selected_ai_proposal": 0,
+          "human_conditional_delegation": 0,
+          "upstream_agent_prompt_excluded": 0,
+          "model_only_uncredited": 0
+        },
+        "D4": {
+          "human_authored": 7,
+          "human_selected_ai_proposal": 0,
+          "human_conditional_delegation": 0,
+          "upstream_agent_prompt_excluded": 0,
+          "model_only_uncredited": 0
+        },
+        "D5": {
+          "human_authored": 0,
+          "human_selected_ai_proposal": 0,
+          "human_conditional_delegation": 0,
+          "upstream_agent_prompt_excluded": 0,
+          "model_only_uncredited": 0
+        }
+      }
+    },
+    "episode_stage_counts": {
+      "S2": 12
+    },
+    "event_type_counts": {
+      "framing_request": 0,
+      "constrained_change": 0,
+      "unverified_claim_or_tradeoff": 0,
+      "external_fault_report": 0,
+      "agent_drift_or_stall": 0,
+      "delivery_or_release_gate": 0,
+      "revision_feedback": 0,
+      "decision_fork": 12,
+      "method_reuse_opportunity": 0,
+      "cross_session_handoff": 0
+    },
+    "event_arc_counts": {
+      "framing_request": 0,
+      "constrained_change": 0,
+      "unverified_claim_or_tradeoff": 0,
+      "external_fault_report": 0,
+      "agent_drift_or_stall": 0,
+      "delivery_or_release_gate": 0,
+      "revision_feedback": 0,
+      "decision_fork": 12,
+      "method_reuse_opportunity": 0,
+      "cross_session_handoff": 0
+    },
+    "coverage": {
+      "sessions_evaluated": 2,
+      "total_turns": 14,
+      "scorable_turns": 14,
+      "s0_turns": 0,
+      "unscorable_evidence_gap_turns": 0,
+      "input_limit_turns": 0,
+      "input_limit_sessions": 0,
+      "d5_blind_spot_sessions": 0,
+      "claude_blind_openings": 0,
+      "evidence_gap_ratio": 0,
+      "project_blind_excluded_candidates": {
+        "D1-C1": 0,
+        "D1-C3": 0
+      },
+      "capture_degraded": false,
+      "execution_status": "partial",
+      "full_snapshot_gap_stats": {
+        "non_noise_sessions": 3,
+        "total_turns": 21,
+        "gap_turns": 0
+      },
+      "sampling": {
+        "policy": "full_scorable",
+        "total_snapshot_sessions": 3,
+        "total_scorable_sessions": 3,
+        "sampled_sessions": 3,
+        "completed_sessions": 2,
+        "weighted": false,
+        "episodes": {
+          "total_episodes": 12,
+          "eligible_episodes": 12,
+          "selected_episodes": 12,
+          "completed_episodes": 7
+        },
+        "dimension_coverage": {},
+        "filtered_run": false
+      },
+      "execution": {
+        "l2_completed_sessions": 2,
+        "l3_selected_episodes": 12,
+        "l3_completed_episodes": 7,
+        "l3_failed_episodes": 5,
+        "l2_failure_ratio": 0.3333333333333333,
+        "l3_execution_gap_ratio": 0.4166666666666667,
+        "l2_requested_sessions": 3,
+        "l2_failed_sessions": 1
+      },
+      "execution_degraded": true
+    },
+    "weighted_actor_attribution_counts": {
+      "global": {
+        "human_authored": 7,
+        "human_selected_ai_proposal": 0,
+        "human_conditional_delegation": 0,
+        "upstream_agent_prompt_excluded": 0,
+        "model_only_uncredited": 0
+      },
+      "by_dimension": {
+        "D1": {
+          "human_authored": 0,
+          "human_selected_ai_proposal": 0,
+          "human_conditional_delegation": 0,
+          "upstream_agent_prompt_excluded": 0,
+          "model_only_uncredited": 0
+        },
+        "D2": {
+          "human_authored": 0,
+          "human_selected_ai_proposal": 0,
+          "human_conditional_delegation": 0,
+          "upstream_agent_prompt_excluded": 0,
+          "model_only_uncredited": 0
+        },
+        "D3": {
+          "human_authored": 0,
+          "human_selected_ai_proposal": 0,
+          "human_conditional_delegation": 0,
+          "upstream_agent_prompt_excluded": 0,
+          "model_only_uncredited": 0
+        },
+        "D4": {
+          "human_authored": 7,
+          "human_selected_ai_proposal": 0,
+          "human_conditional_delegation": 0,
+          "upstream_agent_prompt_excluded": 0,
+          "model_only_uncredited": 0
+        },
+        "D5": {
+          "human_authored": 0,
+          "human_selected_ai_proposal": 0,
+          "human_conditional_delegation": 0,
+          "upstream_agent_prompt_excluded": 0,
+          "model_only_uncredited": 0
+        }
+      }
+    },
+    "weighted_episode_stage_counts": {
+      "S2": 12
+    },
+    "weighted_event_type_counts": {
+      "framing_request": 0,
+      "constrained_change": 0,
+      "unverified_claim_or_tradeoff": 0,
+      "external_fault_report": 0,
+      "agent_drift_or_stall": 0,
+      "delivery_or_release_gate": 0,
+      "revision_feedback": 0,
+      "decision_fork": 12,
+      "method_reuse_opportunity": 0,
+      "cross_session_handoff": 0
+    },
+    "weighted_event_arc_counts": {
+      "framing_request": 0,
+      "constrained_change": 0,
+      "unverified_claim_or_tradeoff": 0,
+      "external_fault_report": 0,
+      "agent_drift_or_stall": 0,
+      "delivery_or_release_gate": 0,
+      "revision_feedback": 0,
+      "decision_fork": 12,
+      "method_reuse_opportunity": 0,
+      "cross_session_handoff": 0
+    }
+  },
+  "telemetry_m_summary": {
+    "M1": {
+      "active_days": 1,
+      "sessions_total": 3,
+      "human_turns_total": 21,
+      "token_usage": {
+        "total_tokens": 12000,
+        "coverage": {
+          "sessions_total": 3,
+          "sessions_with_observed_usage": 2,
+          "sessions_without_observed_usage": 1,
+          "sessions_with_session_only_usage": 0,
+          "observed_turns": 14,
+          "total_turns": 21
+        },
+        "top_models": [
+          {
+            "model": "sonnet",
+            "token_share_pct": 100
+          }
+        ]
+      },
+      "clients_present": [
+        "claude_code"
+      ],
+      "by_client": {
+        "claude_code": {
+          "sessions": 3,
+          "human_turns": 21
+        }
+      }
+    },
+    "M2": {
+      "complete_run_inputs": 0,
+      "complete_run_steps": null
+    },
+    "M5": {
+      "assets_reused_later": 0,
+      "assets_insufficient_followup": 1
+    }
+  }
+}

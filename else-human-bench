@@ -1,0 +1,275 @@
+#!/usr/bin/env python3
+"""else human bench · Local collaboration telemetry with dated public model prices."""
+import sys
+if sys.version_info < (3, 10):
+    raise SystemExit("else human bench needs Python 3.10 or later.")
+import argparse
+from collections import Counter
+import hashlib
+import json
+import os
+import tempfile
+from datetime import datetime
+from pathlib import Path
+from parsers._discovery import output_mode
+from parsers.registry import collect, check_output, native_roots
+from pipeline.cli_diagnostics import RedactingArgumentParser
+from pipeline.file_lock import exclusive_lock
+from pipeline.redaction import redact_data, redact_text
+from pipeline.redacted_identity import redact_record
+from pipeline.source_records import mirrors
+from pipeline.l1_clean import clean
+from pipeline import evidence_store
+from pipeline.inputs import CODEX_SOURCE_LABELS, L1_REVISION, SCHEMA_VERSION, evidence_coverage, prepare_sources
+from pipeline.timezone_data import load_timezone
+from pipeline.validate import verify_l1, verify, markdown, source_report
+
+
+def encode(value, pretty=False, *, sort_keys=True):
+    return (json.dumps(value, ensure_ascii=False, sort_keys=sort_keys, allow_nan=False,
+                       indent=2 if pretty else None, separators=None if pretty else (",", ":")) + "\n").encode()
+
+
+def save(path, chunks):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        tmp = Path(f.name)
+        try:
+            for data in chunks:
+                f.write(data)
+            f.close()
+            os.replace(tmp, path)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+
+def bound(value, tz):
+    if value is None:
+        return None
+    dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    return dt if dt.tzinfo else dt.replace(tzinfo=tz)
+
+
+def portable_locations(value, home):
+    """Only called on inventory metadata, never on transcript contents."""
+    if isinstance(value, dict):
+        return {portable_locations(k, home): portable_locations(v, home) for k,v in value.items()}
+    if isinstance(value, list):
+        return [portable_locations(v, home) for v in value]
+    if isinstance(value, str):
+        if value == str(home):
+            return "~"
+        if value.startswith(str(home) + os.sep):
+            return "~" + value[len(str(home)):]
+    return value
+
+
+def report_prices(args, protected):
+    from metrics.price_refresh import default_cache_dir, resolve_catalog
+    cache = default_cache_dir().resolve()
+    writable = not any(cache == p.resolve() or cache.is_relative_to(p.resolve()) for p in protected)
+    return resolve_catalog(pricing=args.pricing, offline=args.offline, cache_dir=cache, write_cache=writable)
+
+
+def check_output_mode(destination, l1_only):
+    if (destination / "manifest.json").is_file():
+        previous = output_mode(destination, {p.name for p in destination.iterdir()})
+        target = "l1-only" if l1_only else "full"
+        if previous and previous != target:
+            raise ValueError(f"Output already contains a {previous} snapshot. Choose a separate --output directory for {target}.")
+
+
+def run(args):
+    home = args.home.expanduser().resolve()
+    logical_home = (args.logical_home or home).expanduser().resolve()
+    destination = args.output.expanduser().resolve()
+    if redact_text(str(destination)) != str(destination):
+        raise ValueError("Choose a snapshot output path without credential-like text.")
+    protected = set().union(*(native_roots(root) for root in {home, logical_home, Path.home().resolve()}))
+    check_output(destination, protected)
+    check_output_mode(destination, args.l1_only)
+    tz_name = args.timezone or "Asia/Shanghai"
+    zone = load_timezone(tz_name)
+    start, stop = bound(args.since or "2026-01-01", zone), bound(args.until, zone)
+    if stop and stop <= start:
+        raise ValueError("--until must be later than --since (exclusive upper bound)")
+    extra_roots = [p.expanduser().resolve() for p in args.source]
+    for root in extra_roots:
+        if not root.exists():
+            raise ValueError(f"Additional source does not exist: {root}")
+    env_roots = []
+    if home == Path.home().resolve():
+        for key in ("CODEX_HOME","CLAUDE_CONFIG_DIR","OPENCLAW_STATE_DIR","XDG_DATA_HOME","XDG_STATE_HOME"):
+            value = os.environ.get(key)
+            if value:
+                root = Path(value).expanduser().resolve()
+                if root.is_dir() and not root.is_relative_to(home) and root not in extra_roots:
+                    env_roots.append(root)
+    data, coverage = collect(home, extra_roots, destination, env_roots=env_roots)
+    protected.update(Path(p) for p in coverage["discovery"]["protected_roots"])
+    data, undated, unattributed = prepare_sources(data, home)
+    unattributed, unverified_mirrors = mirrors(unattributed)
+    data, snapshot_decisions = mirrors(data)
+    undated, undated_mirrors = mirrors(undated)
+    sessions, audit = clean(data, home=logical_home, since=start, until=stop)
+    audit["schema_version"] = SCHEMA_VERSION
+    audit["l1_revision"] = L1_REVISION
+    audit["undated_snapshots"] = undated_mirrors
+    audit["same_native_session_snapshots"] = snapshot_decisions
+    audit["unverified_owner_snapshots"] = unverified_mirrors
+    coverage["measurement"] = {
+        "dated_sessions_outside_window_by_client": audit["human_sessions_outside_window_by_client"],
+        "dated_sessions_in_window_by_client": dict(Counter(s["client"] for s in sessions)),
+        "codex_retained_source_formats": dict(Counter(s.get("source_format") or "unknown"
+                                              for s in sessions if s["client"] == "codex")),
+        "undated_transcripts_by_client": dict(Counter(s["client"] for s in undated)),
+        "unverified_owner_transcripts_by_client": dict(Counter(s["client"] for s in unattributed)),
+        "unverified_owner_human_turns": sum(len(s["turns"]) for s in unattributed),
+        "undated_human_turns": sum(len(s["turns"]) for s in undated),
+        "evidence_by_client": evidence_coverage(sessions),
+        "sessions_without_visible_tools": sum(any(t.get("tool_history_status") != "complete" for t in s["turns"]) for s in sessions),
+        "sessions_without_visible_text": sum(s.get("text_observed") is False for s in sessions),
+    }
+    coverage = portable_locations(coverage, home)
+    window = {"since_inclusive": start.isoformat(), "until_exclusive": stop.isoformat() if stop else None,
+              "timezone": tz_name, "unit": "human_turn_start"}
+    if args.l1_only:
+        publish_report(destination, sessions, audit, coverage, undated, unattributed, window, logical_home,
+                       l1_only=True)
+        return
+    price, fetch = report_prices(args, protected)
+    publish_report(destination, sessions, audit, coverage, undated, unattributed, window, logical_home, price, fetch)
+
+
+def full_metrics(sessions, coverage, window, logical_home, pricing, fetch, *, l1_revision=None):
+    from metrics.m_layer import compute
+    if fetch is None:
+        from metrics.price_refresh import resolve_catalog
+        pricing, fetch = resolve_catalog(pricing=pricing)
+    raw, card = compute(sessions, timezone=window["timezone"], home=logical_home, pricing=pricing)
+    raw["source_coverage"] = coverage["measurement"]
+    raw["project"] = "else human bench"
+    raw["schema_version"] = SCHEMA_VERSION
+    raw["l1_revision"] = l1_revision
+    card = {"报告": "else human bench", **card}
+    card["使用规模"]["L1 解析口径版本"] = l1_revision
+    codex_formats = Counter(s.get("source_format") or "unknown" for s in sessions if s["client"] == "codex")
+    if codex_formats:
+        card["使用规模"]["Codex 会话读取方式"] = {CODEX_SOURCE_LABELS.get(k, k): n for k,n in sorted(codex_formats.items())}
+    historical = raw["M1"]["token_usage"]["pricing_catalog"]["method"] == "native-api-historical-usd-v1"
+    if historical:
+        source = "调用时的原厂标准 API 历史价"
+        if fetch["mode"] == "custom":
+            source += "（已固定价表）"
+        elif fetch["refresh"] == "offline":
+            source += "（离线）"
+        else:
+            checked = sum(item["status"] in ("recorded", "confirmed") for item in fetch["sources"].values())
+            source += f"（本次在线核验 {checked}/{len(fetch['sources'])} 个厂商）"
+    else:
+        source = "指定的旧版单日美元价表"
+    raw["M1"]["token_usage"]["pricing_catalog"]["retrieval"] = {**fetch, "label": source}
+    card["使用规模"]["价表来源"] = source
+    raw["window"] = window
+    return raw, card, pricing, source
+
+
+def publish_report(destination, sessions, audit, coverage, undated, unattributed, window, logical_home,
+                   pricing=None, fetch=None, *, l1_only=False):
+    raw = None
+    if l1_only:
+        validation = verify_l1(sessions, audit)
+        description = "L1"
+    else:
+        raw, card, pricing, source = full_metrics(sessions, coverage, window, logical_home, pricing, fetch,
+                                                  l1_revision=audit.get("l1_revision"))
+        validation = verify(sessions, audit, raw)
+        description = f"{source}（{pricing['as_of']}）"
+    if any(not v["passed"] for v in validation):
+        raise ValueError(redact_text("Accounting check failed: " + ", ".join(v["name"] for v in validation if not v["passed"])))
+    destination.mkdir(mode=0o700, parents=True, exist_ok=True)
+    digest = hashlib.sha256()
+    # Prepare all files before publishing. Writers serialize publication; readers
+    # can check the last-published manifest to detect an interrupted generation.
+    with tempfile.TemporaryDirectory(prefix=".stage-", dir=destination) as directory:
+        stage = Path(directory)
+        with evidence_store.create_store(stage / evidence_store.FILENAME) as store:
+            def lines():
+                for session in sessions:
+                    line = encode(store.pack(session))
+                    digest.update(line)
+                    yield line
+            save(stage / "canonical_sessions.jsonl", lines())
+            save(stage / "unattributed_sessions.jsonl", (encode(store.pack(s)) for s in unattributed))
+            save(stage / "unplaced_sessions.jsonl", (encode(store.pack(s)) for s in undated))
+            audit["external_tool_payloads"] = len(store.stored)
+            # Count stored field occurrences, including repeated projections, not unique credentials.
+            audit["credential_redaction"] = {
+                "session_field_occurrences_by_category": [
+                    {"category": category, "count": count} for category, count in sorted(store.redaction_counts.items())
+                ]
+            }
+        audit["canonical_sha256"] = digest.hexdigest()
+        coverage, audit, validation = (redact_record(item) for item in (coverage, audit, validation))
+        for name, obj in (("coverage_report", coverage), ("l1_audit", audit), ("validation", validation)):
+            save(stage / (name + ".json"), [encode(obj, pretty=True)])
+        if raw is not None:
+            raw = redact_record(raw)
+            card, pricing = redact_data(card), redact_data(pricing)
+            save(stage / "raw_telemetry.json", [encode(raw, pretty=True)])
+            save(stage / "card_summary.json", [encode(card, pretty=True, sort_keys=False)])
+            save(stage / "pricing_catalog.json", [encode(pricing, pretty=True)])
+            save(stage / "reconciliation.md", [redact_text(markdown(validation, raw, coverage)).encode()])
+        save(stage / "source_coverage.md", [redact_text(source_report(coverage, raw["M2"].get("native_runs") if raw else None)).encode()])
+        files = sorted(stage.iterdir())
+        manifest = {}
+        for path in files:
+            checksum = hashlib.sha256()
+            with path.open("rb") as stream:
+                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                    checksum.update(chunk)
+            manifest[path.name] = dict(bytes=path.stat().st_size, sha256=checksum.hexdigest())
+        header = {"project":"else human bench", "schema_version":SCHEMA_VERSION, "l1_revision":audit.get("l1_revision"),
+                  "window":window, "files":manifest}
+        if l1_only:
+            header["pipeline_mode"] = "l1-only"
+        else:
+            header["metrics_revision"] = raw["metrics_revision"]
+        save(stage / "manifest.json", [encode(redact_data(header), pretty=True)])
+        with (destination / ".publish.lock").open("ab") as lock, exclusive_lock(lock):
+            check_output_mode(destination, l1_only)
+            for file in [*files, stage / "manifest.json"]:
+                os.replace(file, destination / file.name)
+    print(redact_text(f"{len(sessions)} canonical human sessions → {destination} · {description}"))
+    if not l1_only:
+        print(redact_text(f"结果摘要 → {destination / 'card_summary.json'}"))
+
+
+def main(argv=None, *, l1_only_default=False, portable=False):
+    parser = RedactingArgumentParser(prog="else-human-bench",
+        description="Local L1 log parsing and deduplication (offline)." if l1_only_default else __doc__)
+    parser.add_argument("--l1-only", action="store_true", default=l1_only_default,
+                        help="Publish only L1 cleaned sessions, coverage and evidence. Fully offline.")
+    parser.add_argument("--home", type=Path, default=Path.home(), help="User home containing client log directories")
+    parser.add_argument("--source", action="append", default=[], type=Path, help="Additional transcript file or store directory; repeat as needed")
+    parser.add_argument("--logical-home", type=Path, help="Original home path when reading a frozen copy")
+    parser.add_argument("--since", help="Inclusive human turn start (ISO date/time)")
+    parser.add_argument("--until", help="Optional exclusive upper bound (ISO date/time)")
+    parser.add_argument("--timezone", help="Timezone for dates, naive bounds and active days")
+    parser.add_argument("--output", type=Path, help="Dedicated result directory (full: outputs/local, L1: outputs/l1)")
+    parser.add_argument("--pricing", type=Path, help=argparse.SUPPRESS if l1_only_default else "Use a dated local per-model USD price catalog")
+    parser.add_argument("--offline", action="store_true", help=argparse.SUPPRESS if l1_only_default else "Use local official price history without contacting vendors")
+    args = parser.parse_args(argv)
+    if args.l1_only and args.pricing is not None:
+        parser.error("--pricing applies to the full metrics run; L1 only reads local evidence")
+    if args.output is None:
+        root = Path.cwd() if portable or l1_only_default else Path(__file__).resolve().parent
+        args.output = root / "outputs" / ("l1" if args.l1_only else "local")
+    try:
+        run(args)
+    except Exception as exc:
+        # Uncaught exceptions can include source paths or text from malformed input.
+        parser.exit(1, redact_text(f"{type(exc).__name__}: {exc}") + "\n")
+
+
+if __name__ == "__main__":
+    main()

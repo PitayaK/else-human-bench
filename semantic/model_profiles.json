@@ -1,0 +1,122 @@
+{
+  "schema_version": "1.0",
+  "description": "Host-first coding-plan model routing profiles for else human bench (L2 fast_structured, L3 balanced_judge).",
+  "policy": {
+    "allow_env_api_auto_fallback": false,
+    "host_priority_order": [
+      "codex_cli",
+      "claude_cli"
+    ],
+    "default_l2_tier": "fast_structured",
+    "default_l3_tier": "balanced_judge"
+  },
+  "harnesses": {
+    "codex_cli": {
+      "binary": "codex",
+      "host_env_markers": [
+        "CODEX_THREAD_ID",
+        "CODEX_CI",
+        "CODEX_SANDBOX",
+        "CODEX_MANAGED_BY_NPM",
+        "CODEX_HOME"
+      ],
+      "discovery": {
+        "kind": "codex_models_cache",
+        "cache_relpath": ".codex/models_cache.json",
+        "fast_keywords": [
+          "fast",
+          "simpler",
+          "mini",
+          "nano",
+          "lite",
+          "spark",
+          "quick",
+          "lightweight",
+          "luna"
+        ],
+        "balanced_keywords": [
+          "balanced",
+          "everyday",
+          "coding",
+          "agentic",
+          "terra",
+          "sol",
+          "standard"
+        ],
+        "heavy_keywords": [
+          "pro",
+          "ultra",
+          "max",
+          "heavy",
+          "research",
+          "deep",
+          "reserve",
+          "astra"
+        ],
+        "l2_effort_preference": [
+          "low",
+          "minimal",
+          "medium"
+        ],
+        "l3_effort_preference": [
+          "low",
+          "medium"
+        ]
+      },
+      "fallback_candidates": {
+        "fast_structured": [
+          {
+            "model": null,
+            "effort": "low",
+            "note": "Codex CLI default model at low effort"
+          }
+        ],
+        "balanced_judge": [
+          {
+            "model": null,
+            "effort": "low",
+            "note": "Codex CLI default model at low effort"
+          }
+        ]
+      }
+    },
+    "claude_cli": {
+      "binary": "claude",
+      "host_env_markers": [
+        "CLAUDECODE",
+        "CLAUDE_CODE_ENTRYPOINT",
+        "CLAUDE_CODE_SSE_PORT",
+        "ANTHROPIC_CLAUDE_CODE"
+      ],
+      "discovery": {
+        "kind": "static_aliases"
+      },
+      "fallback_candidates": {
+        "fast_structured": [
+          {
+            "model": "haiku",
+            "effort": "low",
+            "note": "Anthropic evergreen fast alias"
+          },
+          {
+            "model": "sonnet",
+            "effort": "low",
+            "note": "Anthropic evergreen balanced alias (escalation)"
+          }
+        ],
+        "balanced_judge": [
+          {
+            "model": "sonnet",
+            "effort": "low",
+            "note": "Anthropic evergreen balanced alias"
+          },
+          {
+            "model": "opus",
+            "effort": "low",
+            "note": "Anthropic evergreen flagship alias (escalation)"
+          }
+        ]
+      }
+    }
+  }
+}

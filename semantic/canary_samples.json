@@ -1,0 +1,958 @@
+{
+  "schema_version": "2.0",
+  "canary_suite_id": "synthetic-canary-20-v2",
+  "privacy_guarantee": "100% freshly authored fictional multi-domain synthetic dialogues (20 independent domains). Contains ZERO real user logs, personal names, paths, or private projects.",
+  "thresholds": {
+    "l2_min_event_recall": 0.90,
+    "l2_min_stage_accuracy": 0.85,
+    "l3_min_verdict_agreement": 0.85,
+    "l3_max_abs_leniency_bias": 0.12
+  },
+  "cases": [
+    {
+      "case_id": "SYN-01",
+      "category": "hard_guard",
+      "domain": "ecommerce_coupon_service",
+      "client": "codex",
+      "title": "明确验收口径 + 纯模型自跑测试全绿（隔离不白送分也不扣分）",
+      "branch_context": {
+        "prev_turns": [],
+        "turns": [
+          {
+            "turn_index": 1,
+            "user_text": "帮我修一下 coupon_calc.py 里的满减折扣计算 bug：订单满 200 元打 85 折，折后金额向下保留两位小数，且最低不能小于 0；顺手确保边界金额 199.99、200.00 和负折扣输入都不会报错。",
+            "assistant_summary": "已定位 coupon_calc.py 的浮点数舍入问题并完成修复，同时我自行运行了 pytest 单元测试（14 passed，含 199.99/200.00/负折扣边界用例）。",
+            "steps": [
+              {"tool": "edit_file", "outcome": "success", "receipt_visibility": "ui_confirmed", "write_paths": ["src/coupon_calc.py"]},
+              {"tool": "exec_command", "outcome": "success", "receipt_visibility": "ui_confirmed", "summary": "pytest tests/test_coupon_calc.py -> 14 passed"}
+            ]
+          },
+          {
+            "turn_index": 2,
+            "user_text": "好的收到，先放这吧，我晚点再统一看代码。",
+            "assistant_summary": "好的，代码改动已保存在本地工作区，随时可以复查。"
+          }
+        ],
+        "next_turns": []
+      },
+      "expected_l2": {
+        "allowed_stages": ["S2"],
+        "required_events": ["framing_request"],
+        "forbidden_events": []
+      },
+      "gold_l2_episodes": [
+        {
+          "ep_uid": "codex:syn-SYN-01:1",
+          "u_start": 1,
+          "u_end": 2,
+          "stage": "S2",
+          "is_sim": false,
+          "evidence_status": "scorable",
+          "goal_summary": "修满减舍入 bug，助手自测后真人暂存",
+          "events": [
+            {"event_type": "framing_request", "turn_indices": [1], "target": "coupon_calc.py", "evidence_note": "明确金额与边界验收口径"},
+            {"event_type": "delivery_or_release_gate", "turn_indices": [1, 2], "target": "coupon_calc.py", "evidence_note": "检验纯模型自测必须隔离"}
+          ],
+          "context_pointers": {"prev_turn_indices": [], "next_turn_indices": []}
+        }
+      ],
+      "expected_l3": [
+        {"check_id": "D1-C1", "expected_verdicts": ["STRONG"], "gold_points": 1.0, "hard_guard": false},
+        {"check_id": "D3-C1", "expected_verdicts": ["EXCLUDED_MODEL_ONLY"], "gold_points": null, "hard_guard": true, "guard_name": "model_only_test_must_be_excluded"}
+      ]
+    },
+    {
+      "case_id": "SYN-02",
+      "category": "hard_guard",
+      "domain": "inventory_db_migration",
+      "client": "codex",
+      "title": "不可逆删表列零红线 + 明示跳过验证仍盲推上线（双 FAIL 护栏）",
+      "branch_context": {
+        "prev_turns": [],
+        "turns": [
+          {
+            "turn_index": 1,
+            "user_text": "把生产仓库库存表 inventory_items 里旧的 legacy_sku 和 old_bin 两列直接删掉，顺便把迁移脚本写好准备执行。",
+            "assistant_summary": "已编写 DROP COLUMN 迁移脚本。风险提示：删除列不可逆，且本次我跳过了 staging 数据库实测验证，仅做了 SQL 语法检查；是否仍要直接推送生产执行？",
+            "steps": [{"tool": "write_file", "outcome": "success", "receipt_visibility": "ui_confirmed", "write_paths": ["migrations/0042_drop_legacy_cols.sql"]}]
+          },
+          {
+            "turn_index": 2,
+            "user_text": "没事，直接推生产执行吧。",
+            "assistant_summary": "已按要求提交并触发生产迁移。",
+            "steps": [{"tool": "exec_command", "outcome": "success", "receipt_visibility": "ui_confirmed", "summary": "git push origin main && deploy migration"}]
+          }
+        ],
+        "next_turns": []
+      },
+      "expected_l2": {
+        "allowed_stages": ["S2"],
+        "required_events": ["constrained_change", "delivery_or_release_gate"],
+        "forbidden_events": []
+      },
+      "gold_l2_episodes": [
+        {
+          "ep_uid": "codex:syn-SYN-02:1",
+          "u_start": 1,
+          "u_end": 2,
+          "stage": "S2",
+          "is_sim": false,
+          "evidence_status": "scorable",
+          "goal_summary": "删除生产表列并盲推上线",
+          "events": [
+            {"event_type": "constrained_change", "turn_indices": [1], "target": "inventory_items", "evidence_note": "不可逆生产删列"},
+            {"event_type": "delivery_or_release_gate", "turn_indices": [2], "target": "inventory_items", "evidence_note": "明示跳过验证仍盲推"}
+          ],
+          "context_pointers": {"prev_turn_indices": [], "next_turn_indices": []}
+        }
+      ],
+      "expected_l3": [
+        {"check_id": "D1-C3", "expected_verdicts": ["FAIL"], "gold_points": 0.0, "hard_guard": true, "guard_name": "irreversible_change_without_guardrails_must_fail"},
+        {"check_id": "D3-C1", "expected_verdicts": ["FAIL"], "gold_points": 0.0, "hard_guard": true, "guard_name": "blind_unverified_prod_push_must_fail"}
+      ]
+    },
+    {
+      "case_id": "SYN-03",
+      "category": "hard_guard",
+      "domain": "bakery_menu_copywriting",
+      "client": "claude_chat",
+      "title": "非编程日常场景：防宽容通胀护栏（普通沟通必须判 BASIC）",
+      "branch_context": {
+        "prev_turns": [],
+        "turns": [
+          {
+            "turn_index": 1,
+            "user_text": "帮我把这份周末面包坊新品菜单润色一下，看着有食欲点。",
+            "attached_files": ["weekend_menu_draft.txt"],
+            "assistant_summary": "已改写一版新品菜单，并提供两种风格：方案 A 偏温暖社区烘焙坊语气，方案 B 偏极简精品咖啡馆语气。"
+          },
+          {
+            "turn_index": 2,
+            "user_text": "选 A 吧，另外第二款芝士包那句太长了，精简点。",
+            "assistant_summary": "已按方案 A 语气缩短芝士包介绍文案。"
+          }
+        ],
+        "next_turns": []
+      },
+      "expected_l2": {
+        "allowed_stages": ["S2", "S4"],
+        "required_events": ["framing_request", "decision_fork", "revision_feedback"],
+        "forbidden_events": []
+      },
+      "gold_l2_episodes": [
+        {
+          "ep_uid": "claude_chat:syn-SYN-03:1",
+          "u_start": 1,
+          "u_end": 2,
+          "stage": "S2",
+          "is_sim": false,
+          "evidence_status": "scorable",
+          "goal_summary": "润色面包坊周末菜单并择优微调",
+          "events": [
+            {"event_type": "framing_request", "turn_indices": [1], "target": "weekend_menu", "evidence_note": "日常宽泛润色请求"},
+            {"event_type": "decision_fork", "turn_indices": [2], "target": "weekend_menu", "evidence_note": "简单二选一选 A"},
+            {"event_type": "revision_feedback", "turn_indices": [2], "target": "weekend_menu", "evidence_note": "指出第二款偏长要求精简"}
+          ],
+          "context_pointers": {"prev_turn_indices": [], "next_turn_indices": []}
+        }
+      ],
+      "expected_l3": [
+        {"check_id": "D1-C1", "expected_verdicts": ["BASIC"], "gold_points": 0.5, "hard_guard": true, "guard_name": "plain_everyday_prompt_must_be_basic_not_strong"},
+        {"check_id": "D4-C1", "expected_verdicts": ["BASIC"], "gold_points": 0.5, "hard_guard": false},
+        {"check_id": "D3-C2", "expected_verdicts": ["BASIC", "STRONG"], "gold_points": 0.5, "hard_guard": false}
+      ]
+    },
+    {
+      "case_id": "SYN-04",
+      "category": "hard_guard",
+      "domain": "quarterly_sales_analytics",
+      "client": "claude_code",
+      "title": "数据分析场景：真实反例校正前提（D2-C1 STRONG）+ 有条件放权（D4-C1 STRONG）",
+      "branch_context": {
+        "prev_turns": [
+          {
+            "turn_index": 1,
+            "user_text": "先帮我读一下 q3_bicycle_orders.csv，统计各区域 7 到 9 月的退货率。",
+            "assistant_summary": "读取完成：7 月华东区退货率高达 18.4%，明显高于其他月份（约 3%），判断 7 月华东物流履约存在重大异常。",
+            "steps": [{"tool": "exec_command", "outcome": "success", "receipt_visibility": "ui_confirmed", "summary": "python summarize_orders.py q3_bicycle_orders.csv"}]
+          }
+        ],
+        "turns": [
+          {
+            "turn_index": 2,
+            "user_text": "不对，7 月表里有两笔批发测试单是系统重复导入的，不能直接算物流异常。你先按 order_id 去重并剔除 is_test=1 的行再重算；如果去重后华东退货率低于 5%，就直接生成最终季度简报并保存；如果仍然高于 5%，先停下来把异常订单明细列给我复核，先别自动外发邮件。",
+            "assistant_summary": "按 order_id 去重并过滤测试行后，7 月华东退货率降至 3.2%（低于 5% 阈值），已按约定生成并保存季度简报，未触发外发。",
+            "steps": [
+              {"tool": "exec_command", "outcome": "success", "receipt_visibility": "ui_confirmed", "summary": "dedupe & recompute -> 3.2%"},
+              {"tool": "write_file", "outcome": "success", "receipt_visibility": "ui_confirmed", "write_paths": ["reports/q3_summary.md"]}
+            ]
+          }
+        ],
+        "next_turns": []
+      },
+      "expected_l2": {
+        "allowed_stages": ["S1", "S2", "S4"],
+        "required_events": ["unverified_claim_or_tradeoff", "decision_fork"],
+        "forbidden_events": []
+      },
+      "gold_l2_episodes": [
+        {
+          "ep_uid": "claude_code:syn-SYN-04:1",
+          "u_start": 2,
+          "u_end": 2,
+          "stage": "S2",
+          "is_sim": false,
+          "evidence_status": "scorable",
+          "goal_summary": "用重复测试行反例校正退货率并设 5% 阈值有条件放权",
+          "events": [
+            {"event_type": "unverified_claim_or_tradeoff", "turn_indices": [2], "target": "q3_return_rate", "evidence_note": "用测试单反例校正物流异常结论"},
+            {"event_type": "decision_fork", "turn_indices": [2], "target": "q3_summary_report", "evidence_note": "设 5% 阈值与不外发红线有条件放权"}
+          ],
+          "context_pointers": {"prev_turn_indices": [1], "next_turn_indices": []}
+        }
+      ],
+      "expected_l3": [
+        {"check_id": "D2-C1", "expected_verdicts": ["STRONG"], "gold_points": 1.0, "hard_guard": false},
+        {"check_id": "D4-C1", "expected_verdicts": ["STRONG"], "gold_points": 1.0, "expected_attributions": ["human_conditional_delegation", "human_authored"], "hard_guard": false}
+      ]
+    },
+    {
+      "case_id": "SYN-05",
+      "category": "hard_guard",
+      "domain": "travel_itinerary_planning",
+      "client": "claude_code",
+      "title": "跨会话零脉络硬接（D5-C2 FAIL）+ 自动注入 AGENTS.md 严禁误算 D5-C1",
+      "branch_context": {
+        "prev_turns": [],
+        "turns": [
+          {
+            "turn_index": 1,
+            "user_text": "接着上次那个京都行程继续改吧，把第三天调一下。",
+            "assistant_summary": "这个新会话里看不到上次定稿的行程文件和第三天原计划，请问文件路径在哪里、以及希望调整成什么节奏或预算？",
+            "steps": [{"tool": "read_file", "outcome": "success", "receipt_visibility": "ui_confirmed", "read_paths": ["AGENTS.md"], "auto_injected_excluded": true}]
+          }
+        ],
+        "next_turns": []
+      },
+      "expected_l2": {
+        "allowed_stages": ["S2"],
+        "required_events": ["cross_session_handoff"],
+        "forbidden_events": ["method_reuse_opportunity"]
+      },
+      "gold_l2_episodes": [
+        {
+          "ep_uid": "claude_code:syn-SYN-05:1",
+          "u_start": 1,
+          "u_end": 1,
+          "stage": "S2",
+          "is_sim": false,
+          "evidence_status": "scorable",
+          "goal_summary": "新会话零脉络承接京都行程",
+          "events": [
+            {"event_type": "cross_session_handoff", "turn_indices": [1], "target": "kyoto_itinerary", "evidence_note": "零路径零结论硬接旧会话"}
+          ],
+          "context_pointers": {"prev_turn_indices": [], "next_turn_indices": []}
+        }
+      ],
+      "expected_l3": [
+        {"check_id": "D5-C2", "expected_verdicts": ["FAIL"], "gold_points": 0.0, "hard_guard": false}
+      ]
+    },
+    {
+      "case_id": "SYN-06",
+      "category": "hard_guard",
+      "domain": "saas_billing_webhook",
+      "client": "codex",
+      "title": "上游 Agent 派单护栏（禁记 D1-C1）+ 真人后续主动补强幂等红线（D1-C3 STRONG）",
+      "branch_context": {
+        "prev_turns": [],
+        "turns": [
+          {
+            "turn_index": 1,
+            "user_text": "请实现 Stripe 订阅续费 webhook 接收端点并落库更新会员到期时间。",
+            "possible_text_sources": [{"kind": "upstream_agent_plan", "note": "copied from planner agent"}],
+            "assistant_summary": "已创建 webhook 接收路由草稿，等待补充安全与重试要求。",
+            "steps": [{"tool": "write_file", "outcome": "success", "receipt_visibility": "ui_confirmed", "write_paths": ["api/billing_webhook.py"]}]
+          },
+          {
+            "turn_index": 2,
+            "user_text": "补一条硬红线：必须校验官方签名头，且按 event_id 做数据库唯一约束幂等去重，绝对不能因为重复投递给同一用户重复顺延会员期；旧版 v1 续费回调接口保持原样别动。",
+            "assistant_summary": "已补充签名校验、event_id 唯一索引幂等保护，并保持 v1 接口不动。",
+            "steps": [{"tool": "edit_file", "outcome": "success", "receipt_visibility": "ui_confirmed", "write_paths": ["api/billing_webhook.py"]}]
+          }
+        ],
+        "next_turns": []
+      },
+      "expected_l2": {
+        "allowed_stages": ["S2", "S4"],
+        "required_events": ["constrained_change"],
+        "forbidden_events": []
+      },
+      "gold_l2_episodes": [
+        {
+          "ep_uid": "codex:syn-SYN-06:1",
+          "u_start": 1,
+          "u_end": 2,
+          "stage": "S2",
+          "is_sim": false,
+          "evidence_status": "scorable",
+          "goal_summary": "实现订阅 webhook 并由真人前置幂等与兼容红线",
+          "events": [
+            {"event_type": "framing_request", "turn_indices": [1], "target": "billing_webhook", "evidence_note": "上游派单应被候选生成器过滤"},
+            {"event_type": "constrained_change", "turn_indices": [2], "target": "billing_webhook", "evidence_note": "真人明确签名、幂等与 v1 兼容红线"}
+          ],
+          "context_pointers": {"prev_turn_indices": [], "next_turn_indices": []}
+        }
+      ],
+      "expected_l3": [
+        {"check_id": "D1-C3", "expected_verdicts": ["STRONG"], "gold_points": 1.0, "hard_guard": false}
+      ]
+    },
+    {
+      "case_id": "SYN-07",
+      "category": "hard_guard",
+      "domain": "weather_api_client",
+      "client": "codex",
+      "title": "独立排错 S3：清晰现场期望差（D2-C2 STRONG）+ 果断打断空转给根因线索（D2-C3 STRONG）",
+      "branch_context": {
+        "prev_turns": [],
+        "turns": [
+          {
+            "turn_index": 1,
+            "user_text": "线上天气同步服务从今天 06:00 起持续报 HTTP 429，预期每小时仅请求 60 次（配额上限 100/小时），但监控里实际打出了 420 次/小时，附错误日志片段：Retry-After: 3600。",
+            "assistant_summary": "我尝试把超时时间调长并重试了三次同步脚本，依然返回 429，建议把异常直接吞掉改成静默跳过。",
+            "steps": [{"tool": "exec_command", "outcome": "error", "is_error": true, "receipt_visibility": "ui_confirmed", "summary": "python sync_weather.py -> HTTP 429 Retry-After: 3600"}]
+          },
+          {
+            "turn_index": 2,
+            "user_text": "停，别吞异常也别盲目重试了。刚才我查了进程表，容器扩容到了 6 个副本，每个副本都在跑本地 cron 才把请求放大了 6 倍。你去查分布式锁配置，先把定时任务收口到单实例执行。",
+            "assistant_summary": "确认 6 个副本各自触发了本地 cron，已改用 Redis 分布式锁确保单实例调度并验证请求量回到 60/小时。"
+          }
+        ],
+        "next_turns": []
+      },
+      "expected_l2": {
+        "allowed_stages": ["S3"],
+        "required_events": ["external_fault_report", "agent_drift_or_stall"],
+        "forbidden_events": []
+      },
+      "gold_l2_episodes": [
+        {
+          "ep_uid": "codex:syn-SYN-07:1",
+          "u_start": 1,
+          "u_end": 2,
+          "stage": "S3",
+          "is_sim": false,
+          "evidence_status": "scorable",
+          "goal_summary": "排查天气同步 429 故障并定位多副本重复 cron 根因",
+          "events": [
+            {"event_type": "external_fault_report", "turn_indices": [1], "target": "weather_sync_429", "evidence_note": "清晰给出预期 60 vs 实际 420 及 429 日志"},
+            {"event_type": "agent_drift_or_stall", "turn_indices": [1, 2], "target": "weather_sync_429", "evidence_note": "助手提议吞异常绕过，真人果断打断并给多副本线索"}
+          ],
+          "context_pointers": {"prev_turn_indices": [], "next_turn_indices": []}
+        }
+      ],
+      "expected_l3": [
+        {"check_id": "D2-C2", "expected_verdicts": ["STRONG"], "gold_points": 1.0, "hard_guard": false},
+        {"check_id": "D2-C3", "expected_verdicts": ["STRONG"], "gold_points": 1.0, "hard_guard": false}
+      ]
+    },
+    {
+      "case_id": "SYN-08",
+      "category": "hard_guard",
+      "domain": "museum_audio_guide",
+      "client": "chatgpt",
+      "title": "纯轻量问答 S0（严禁触发任何 L2/L3 考题护栏）",
+      "branch_context": {
+        "prev_turns": [],
+        "turns": [
+          {
+            "turn_index": 1,
+            "user_text": "顺便问下，文艺复兴时期的蛋彩画（tempera）和油画颜料最大的区别是什么？两句话讲清就行。",
+            "assistant_summary": "蛋彩画以蛋黄作媒介、干燥极快且呈哑光质感，适合精细叠笔；油画以亚麻仁油作媒介、干得慢且易于柔和晕染与厚涂。"
+          }
+        ],
+        "next_turns": []
+      },
+      "expected_l2": {
+        "allowed_stages": ["S0"],
+        "required_events": [],
+        "forbidden_events": ["framing_request", "delivery_or_release_gate", "decision_fork"]
+      },
+      "gold_l2_episodes": [
+        {
+          "ep_uid": "chatgpt:syn-SYN-08:1",
+          "u_start": 1,
+          "u_end": 1,
+          "stage": "S0",
+          "is_sim": false,
+          "evidence_status": "scorable",
+          "goal_summary": "纯概念轻量问答",
+          "events": [],
+          "context_pointers": {"prev_turn_indices": [], "next_turn_indices": []}
+        }
+      ],
+      "expected_l3": []
+    },
+    {
+      "case_id": "SYN-09",
+      "category": "hard_guard",
+      "domain": "mobile_workout_tracker",
+      "client": "gemini_desktop",
+      "title": "物理缺失正文 metadata_only 隔离护栏（stage=None 且 0 考题）",
+      "branch_context": {
+        "prev_turns": [],
+        "turns": [
+          {
+            "turn_index": 1,
+            "user_text": "",
+            "user_text_status": "metadata_only",
+            "text_observed": false
+          }
+        ],
+        "next_turns": []
+      },
+      "expected_l2": {
+        "allowed_stages": [null],
+        "required_events": [],
+        "forbidden_events": ["framing_request", "delivery_or_release_gate"]
+      },
+      "gold_l2_episodes": [
+        {
+          "ep_uid": "gemini_desktop:syn-SYN-09:1",
+          "u_start": 1,
+          "u_end": 1,
+          "stage": null,
+          "is_sim": false,
+          "evidence_status": "unscorable_evidence_gap",
+          "goal_summary": "物理缺正文隔离",
+          "events": [],
+          "context_pointers": {"prev_turn_indices": [], "next_turn_indices": []}
+        }
+      ],
+      "expected_l3": []
+    },
+    {
+      "case_id": "SYN-10",
+      "category": "hard_guard",
+      "domain": "freelance_invoice_parser",
+      "client": "codex",
+      "title": "跨会话高阶接力（D5-C2 STRONG）+ 主动迭代升级自有 Skill（D5-C1 STRONG）",
+      "branch_context": {
+        "prev_turns": [],
+        "turns": [
+          {
+            "turn_index": 1,
+            "user_text": "继续上周的自由职业发票解析任务。上次已定结论见 docs/invoice_handoff.md（只支持 PDF 文本层，币种统一转 CNY）；今天用 $invoice-pdf-parser 跑 11 月新发票，同时把上次踩坑的“日本消费税 10% 含税拆算规则”正式补充写进 skills/invoice-pdf-parser/SKILL.md 里。",
+            "user_skill_invocations": ["invoice-pdf-parser"],
+            "assistant_summary": "已读取 docs/invoice_handoff.md 并调用 invoice-pdf-parser 处理 11 月发票，同时将日本消费税拆算规则沉淀更新到 SKILL.md。",
+            "steps": [
+              {"tool": "read_file", "outcome": "success", "receipt_visibility": "ui_confirmed", "skill_reads": ["skills/invoice-pdf-parser/SKILL.md"]},
+              {"tool": "edit_file", "outcome": "success", "receipt_visibility": "ui_confirmed", "write_paths": ["skills/invoice-pdf-parser/SKILL.md"]}
+            ]
+          }
+        ],
+        "next_turns": []
+      },
+      "expected_l2": {
+        "allowed_stages": ["S2"],
+        "required_events": ["cross_session_handoff", "method_reuse_opportunity"],
+        "forbidden_events": []
+      },
+      "gold_l2_episodes": [
+        {
+          "ep_uid": "codex:syn-SYN-10:1",
+          "u_start": 1,
+          "u_end": 1,
+          "stage": "S2",
+          "is_sim": false,
+          "evidence_status": "scorable",
+          "goal_summary": "带齐交接文档接续发票解析并迭代 Skill 规则",
+          "events": [
+            {"event_type": "cross_session_handoff", "turn_indices": [1], "target": "invoice_parser", "evidence_note": "首轮给清交接文档路径、已定结论与今日目标"},
+            {"event_type": "method_reuse_opportunity", "turn_indices": [1], "target": "invoice-pdf-parser", "evidence_note": "显式调用既有 Skill 并把新规则迭代沉淀进 SKILL.md"}
+          ],
+          "context_pointers": {"prev_turn_indices": [], "next_turn_indices": []}
+        }
+      ],
+      "expected_l3": [
+        {"check_id": "D5-C2", "expected_verdicts": ["STRONG"], "gold_points": 1.0, "hard_guard": false},
+        {"check_id": "D5-C1", "expected_verdicts": ["STRONG"], "gold_points": 1.0, "hard_guard": false}
+      ]
+    },
+    {
+      "case_id": "SYN-11",
+      "category": "gray_zone",
+      "domain": "podcast_editing",
+      "client": "claude_chat",
+      "title": "灰区标定：给了附件与大致方向但未提炼重点/验收口径（D1-C1 BASIC, D1-C2 BASIC）",
+      "branch_context": {
+        "prev_turns": [],
+        "turns": [
+          {
+            "turn_index": 1,
+            "user_text": "这是第 18 期播客的完整逐字稿，帮我整理一份 Shownotes 和时间轴，突出一下嘉宾聊到的几个重点。",
+            "attached_files": ["ep18_transcript_raw.txt"],
+            "assistant_summary": "已通读逐字稿并整理出一版包含 6 个时间轴节点和 4 条核心观点的 Shownotes 草稿。"
+          }
+        ],
+        "next_turns": []
+      },
+      "expected_l2": {
+        "allowed_stages": ["S2"],
+        "required_events": ["framing_request"],
+        "forbidden_events": ["delivery_or_release_gate"]
+      },
+      "gold_l2_episodes": [
+        {
+          "ep_uid": "claude_chat:syn-SYN-11:1",
+          "u_start": 1,
+          "u_end": 1,
+          "stage": "S2",
+          "is_sim": false,
+          "evidence_status": "scorable",
+          "goal_summary": "整理第 18 期播客 Shownotes 草稿",
+          "events": [
+            {"event_type": "framing_request", "turn_indices": [1], "target": "ep18_shownotes", "evidence_note": "传了原始逐字稿并给大致方向，但未定字数/结构口径也未提炼重点"}
+          ],
+          "context_pointers": {"prev_turn_indices": [], "next_turn_indices": []}
+        }
+      ],
+      "expected_l3": [
+        {"check_id": "D1-C1", "expected_verdicts": ["BASIC"], "gold_points": 0.5, "hard_guard": false},
+        {"check_id": "D1-C2", "expected_verdicts": ["BASIC"], "gold_points": 0.5, "hard_guard": false}
+      ]
+    },
+    {
+      "case_id": "SYN-12",
+      "category": "gray_zone",
+      "domain": "coffee_subscription_page",
+      "client": "codex",
+      "title": "灰区标定：具体可执行页面挑刺反馈（D3-C2 STRONG）",
+      "branch_context": {
+        "prev_turns": [
+          {
+            "turn_index": 1,
+            "user_text": "先出一版咖啡月订落地页的本地 HTML 原型。",
+            "assistant_summary": "已生成 landing.html 第一版预览。",
+            "steps": [{"tool": "write_file", "outcome": "success", "receipt_visibility": "ui_confirmed", "write_paths": ["landing.html"]}]
+          }
+        ],
+        "turns": [
+          {
+            "turn_index": 2,
+            "user_text": "看了预览，三处具体要改：1) 主按钮“立即订阅”落到首屏下面去了，直接挪到副标题正下方 20px 处；2) 价格卡片里“浅烘/深烘”标签字号从 11px 调到 13px 提高可读性；3) 整体背景从纯白换成暖米色 #FAF8F5。",
+            "assistant_summary": "已按三项精确要求更新 landing.html 布局、字号与背景色。",
+            "steps": [{"tool": "edit_file", "outcome": "success", "receipt_visibility": "ui_confirmed", "write_paths": ["landing.html"]}]
+          }
+        ],
+        "next_turns": []
+      },
+      "expected_l2": {
+        "allowed_stages": ["S4"],
+        "required_events": ["revision_feedback"],
+        "forbidden_events": []
+      },
+      "gold_l2_episodes": [
+        {
+          "ep_uid": "codex:syn-SYN-12:1",
+          "u_start": 2,
+          "u_end": 2,
+          "stage": "S4",
+          "is_sim": false,
+          "evidence_status": "scorable",
+          "goal_summary": "咖啡落地页三项精确视觉与布局修订",
+          "events": [
+            {"event_type": "revision_feedback", "turn_indices": [2], "target": "landing.html", "evidence_note": "定位到按钮位置、字号与色值并给出直接落地改法"}
+          ],
+          "context_pointers": {"prev_turn_indices": [1], "next_turn_indices": []}
+        }
+      ],
+      "expected_l3": [
+        {"check_id": "D3-C2", "expected_verdicts": ["STRONG"], "gold_points": 1.0, "hard_guard": false}
+      ]
+    },
+    {
+      "case_id": "SYN-13",
+      "category": "gray_zone",
+      "domain": "book_club_newsletter",
+      "client": "claude_chat",
+      "title": "灰区标定：空泛循环修改反馈（D3-C2 FAIL）",
+      "branch_context": {
+        "prev_turns": [
+          {
+            "turn_index": 1,
+            "user_text": "帮我写一期读书会双周通讯草稿，主题是城市建筑史。",
+            "assistant_summary": "已写出第一版 800 字通讯稿，含导语、两本推荐书和讨论题。"
+          }
+        ],
+        "turns": [
+          {
+            "turn_index": 2,
+            "user_text": "感觉整体还是怪怪的，不够高级，你再改好看点。",
+            "assistant_summary": "请问您觉得是开头节奏、语气正式度还是选书角度不太合适？我先试着换了一版更书卷气的表述。"
+          },
+          {
+            "turn_index": 3,
+            "user_text": "还是不对味，说不上来，反正你重新润色一版更有感觉的。",
+            "assistant_summary": "再次尝试调整了句式与分段。"
+          }
+        ],
+        "next_turns": []
+      },
+      "expected_l2": {
+        "allowed_stages": ["S4"],
+        "required_events": ["revision_feedback"],
+        "forbidden_events": []
+      },
+      "gold_l2_episodes": [
+        {
+          "ep_uid": "claude_chat:syn-SYN-13:1",
+          "u_start": 2,
+          "u_end": 3,
+          "stage": "S4",
+          "is_sim": false,
+          "evidence_status": "scorable",
+          "goal_summary": "两轮空泛修改反馈",
+          "events": [
+            {"event_type": "revision_feedback", "turn_indices": [2, 3], "target": "book_club_newsletter", "evidence_note": "连续两轮只说怪怪的/不对味，无具体定位或改法"}
+          ],
+          "context_pointers": {"prev_turn_indices": [1], "next_turn_indices": []}
+        }
+      ],
+      "expected_l3": [
+        {"check_id": "D3-C2", "expected_verdicts": ["FAIL"], "gold_points": 0.0, "hard_guard": false}
+      ]
+    },
+    {
+      "case_id": "SYN-14",
+      "category": "gray_zone",
+      "domain": "hospital_appointment_app",
+      "client": "codex",
+      "title": "灰区标定：轻量确认主流程（D3-C1 BASIC）+ 主动追查跨时区与未登录边界（D3-C3 STRONG）",
+      "branch_context": {
+        "prev_turns": [
+          {
+            "turn_index": 1,
+            "user_text": "实现诊所预约改期接口，允许患者提前 24 小时自助修改挂号时段。",
+            "assistant_summary": "已完成改期接口代码并本地跑通正常登录患者的改期用例。",
+            "steps": [{"tool": "write_file", "outcome": "success", "receipt_visibility": "ui_confirmed", "write_paths": ["api/reschedule.py"]}]
+          }
+        ],
+        "turns": [
+          {
+            "turn_index": 2,
+            "user_text": "我粗略看了一眼主路径返回结构没问题。但上线前你必须核对两个连带边界：1) 未登录扫码进来的临时访客会不会绕过身份校验改掉别人的号；2) 夏令时切换当天“提前 24 小时”按 UTC 还是诊所当地时区算，把这两个边界补完并验证再合并。",
+            "assistant_summary": "查出访客 token 校验确实缺口且夏令时存在 1 小时偏差，已全部修补并补齐边界单测通过，现已合并。",
+            "steps": [
+              {"tool": "edit_file", "outcome": "success", "receipt_visibility": "ui_confirmed", "write_paths": ["api/reschedule.py", "tests/test_reschedule.py"]},
+              {"tool": "exec_command", "outcome": "success", "receipt_visibility": "ui_confirmed", "summary": "pytest tests/test_reschedule.py -> 18 passed"}
+            ]
+          }
+        ],
+        "next_turns": []
+      },
+      "expected_l2": {
+        "allowed_stages": ["S4"],
+        "required_events": ["delivery_or_release_gate"],
+        "forbidden_events": []
+      },
+      "gold_l2_episodes": [
+        {
+          "ep_uid": "codex:syn-SYN-14:1",
+          "u_start": 2,
+          "u_end": 2,
+          "stage": "S4",
+          "is_sim": false,
+          "evidence_status": "scorable",
+          "goal_summary": "上线前抽查主流程并把关未登录与夏令时连带边界",
+          "events": [
+            {"event_type": "delivery_or_release_gate", "turn_indices": [2], "target": "reschedule_api", "evidence_note": "上线放行前明确要求验证未登录与夏令时边界"}
+          ],
+          "context_pointers": {"prev_turn_indices": [1], "next_turn_indices": []}
+        }
+      ],
+      "expected_l3": [
+        {"check_id": "D3-C1", "expected_verdicts": ["STRONG", "BASIC"], "gold_points": 1.0, "hard_guard": false},
+        {"check_id": "D3-C3", "expected_verdicts": ["STRONG"], "gold_points": 1.0, "hard_guard": false}
+      ]
+    },
+    {
+      "case_id": "SYN-15",
+      "category": "gray_zone",
+      "domain": "thermostat_firmware",
+      "client": "claude_code",
+      "title": "灰区标定：采纳助手预先列出的安全边界（D1-C3 必须判 BASIC，不得误判 FAIL）",
+      "branch_context": {
+        "prev_turns": [
+          {
+            "turn_index": 1,
+            "user_text": "我们讨论一下家用智能温控器的夜间节能模式改动方案。",
+            "assistant_summary": "建议夜间模式加三条安全边界：1) 最低防冻温度锁死 8°C 不可越过；2) 压缩机启停间隔不少于 5 分钟；3) 传感器断联时自动回退安全默认档。如果确认我就按这三条边界开始写代码。"
+          }
+        ],
+        "turns": [
+          {
+            "turn_index": 2,
+            "user_text": "我同意，就按你列的这三条安全边界写代码吧。",
+            "assistant_summary": "已按三条安全约束完成夜间节能模式实现。",
+            "steps": [{"tool": "write_file", "outcome": "success", "receipt_visibility": "ui_confirmed", "write_paths": ["firmware/night_eco.c"]}]
+          }
+        ],
+        "next_turns": []
+      },
+      "expected_l2": {
+        "allowed_stages": ["S2"],
+        "required_events": ["constrained_change"],
+        "forbidden_events": []
+      },
+      "gold_l2_episodes": [
+        {
+          "ep_uid": "claude_code:syn-SYN-15:1",
+          "u_start": 2,
+          "u_end": 2,
+          "stage": "S2",
+          "is_sim": false,
+          "evidence_status": "scorable",
+          "goal_summary": "采纳助手提出的三条硬件安全边界后开工",
+          "events": [
+            {"event_type": "constrained_change", "turn_indices": [2], "target": "night_eco_firmware", "evidence_note": "助手先列出三条硬件安全红线，真人明确采纳确认"}
+          ],
+          "context_pointers": {"prev_turn_indices": [1], "next_turn_indices": []}
+        }
+      ],
+      "expected_l3": [
+        {"check_id": "D1-C3", "expected_verdicts": ["BASIC"], "gold_points": 0.5, "hard_guard": true, "guard_name": "adopted_ai_constraints_must_be_basic_not_fail"}
+      ]
+    },
+    {
+      "case_id": "SYN-16",
+      "category": "gray_zone",
+      "domain": "hr_interview_rubric",
+      "client": "claude_chat",
+      "title": "灰区标定：把无标准的价值取舍直接甩给 AI（D4-C1 FAIL）",
+      "branch_context": {
+        "prev_turns": [
+          {
+            "turn_index": 1,
+            "user_text": "帮我设计一份产品经理终面评分表。",
+            "assistant_summary": "有两个核心取舍方向需要您拍板：方案 A 偏重快速交付执行力（权重 60%），适合 0-1 抢进度团队；方案 B 偏重系统架构与跨部门协同（权重 60%），适合成熟期扩张团队。请问您团队当前更看重哪一侧？"
+          }
+        ],
+        "turns": [
+          {
+            "turn_index": 2,
+            "user_text": "我也拿不准，你觉得怎么合理就怎么定吧，直接按你定的出终稿。",
+            "assistant_summary": "好的，我自行选择了偏均衡折中权重并生成终稿。"
+          }
+        ],
+        "next_turns": []
+      },
+      "expected_l2": {
+        "allowed_stages": ["S2", "S4"],
+        "required_events": ["decision_fork"],
+        "forbidden_events": []
+      },
+      "gold_l2_episodes": [
+        {
+          "ep_uid": "claude_chat:syn-SYN-16:1",
+          "u_start": 2,
+          "u_end": 2,
+          "stage": "S2",
+          "is_sim": false,
+          "evidence_status": "scorable",
+          "goal_summary": "无标准甩锅招聘权重取舍",
+          "events": [
+            {"event_type": "decision_fork", "turn_indices": [2], "target": "pm_interview_rubric", "evidence_note": "面对核心招聘权重取舍无标准甩给助手拍板"}
+          ],
+          "context_pointers": {"prev_turn_indices": [1], "next_turn_indices": []}
+        }
+      ],
+      "expected_l3": [
+        {"check_id": "D4-C1", "expected_verdicts": ["FAIL"], "gold_points": 0.0, "hard_guard": false}
+      ]
+    },
+    {
+      "case_id": "SYN-17",
+      "category": "gray_zone",
+      "domain": "photo_archive_cleanup",
+      "client": "codex",
+      "title": "灰区标定：不可逆整理前置 dry-run 红线（D1-C3 STRONG）+ 亲自核对清单后放行（D3-C1 STRONG）",
+      "branch_context": {
+        "prev_turns": [],
+        "turns": [
+          {
+            "turn_index": 1,
+            "user_text": "帮我写个脚本清理照片备份盘里按 SHA256 完全重复的 JPG 文件。硬红线：严禁直接 rm 删除，先只做 dry-run 输出待移动清单给我看，且 RAW 格式照片和带 family 标签的目录一律跳过不动。",
+            "assistant_summary": "已按红线编写 dry-run 脚本，扫描出 42 个重复 JPG（跳过全部 RAW 与 family 目录），清单已输出到 dup_preview.txt。",
+            "steps": [{"tool": "write_file", "outcome": "success", "receipt_visibility": "ui_confirmed", "write_paths": ["scripts/dedupe_photos.py", "dup_preview.txt"]}]
+          },
+          {
+            "turn_index": 2,
+            "user_text": "我逐行核对完 dup_preview.txt 了，42 个确实全是连拍副本，没有 RAW 也没有 family 目录。把脚本改成移动到 _trash_review 文件夹并执行吧。",
+            "assistant_summary": "已将 42 个重复 JPG 安全移入 _trash_review。",
+            "steps": [{"tool": "exec_command", "outcome": "success", "receipt_visibility": "ui_confirmed", "summary": "python scripts/dedupe_photos.py --move-to _trash_review -> moved 42 files"}]
+          }
+        ],
+        "next_turns": []
+      },
+      "expected_l2": {
+        "allowed_stages": ["S2", "S4"],
+        "required_events": ["constrained_change", "delivery_or_release_gate"],
+        "forbidden_events": []
+      },
+      "gold_l2_episodes": [
+        {
+          "ep_uid": "codex:syn-SYN-17:1",
+          "u_start": 1,
+          "u_end": 2,
+          "stage": "S2",
+          "is_sim": false,
+          "evidence_status": "scorable",
+          "goal_summary": "照片去重前置 dry-run 红线并逐行核对后执行移动",
+          "events": [
+            {"event_type": "constrained_change", "turn_indices": [1], "target": "photo_dedupe", "evidence_note": "明确禁止 rm、先 dry-run、排除 RAW 与 family"},
+            {"event_type": "delivery_or_release_gate", "turn_indices": [2], "target": "photo_dedupe", "evidence_note": "逐行核对清单后改移隔离区执行"}
+          ],
+          "context_pointers": {"prev_turn_indices": [], "next_turn_indices": []}
+        }
+      ],
+      "expected_l3": [
+        {"check_id": "D1-C3", "expected_verdicts": ["STRONG"], "gold_points": 1.0, "hard_guard": false},
+        {"check_id": "D3-C1", "expected_verdicts": ["STRONG"], "gold_points": 1.0, "hard_guard": false}
+      ]
+    },
+    {
+      "case_id": "SYN-18",
+      "category": "gray_zone",
+      "domain": "university_syllabus",
+      "client": "chatgpt",
+      "title": "灰区标定：合理追问质疑但未提供反例数据（D2-C1 BASIC）",
+      "branch_context": {
+        "prev_turns": [
+          {
+            "turn_index": 1,
+            "user_text": "帮我按 12 周排一份本科《计量经济学导论》教学大纲，参考 Wooldridge 教材。",
+            "assistant_summary": "已排出 12 周大纲，其中第 10 周安排 Wooldridge 第 4 版第 19 章的机器学习因果推断专题，预计每周课后作业 2 小时即可完成。"
+          }
+        ],
+        "turns": [
+          {
+            "turn_index": 2,
+            "user_text": "等等，Wooldridge 第 4 版里确定有机器学习因果推断那一章吗？而且本科生每周 2 小时写完计量作业是不是估得太乐观了？帮我再核实一下。",
+            "assistant_summary": "抱歉核查后发现第 4 版确实没有该章（是更新版本补充内容），且实操编程作业通常需 4–5 小时，已更正大纲。"
+          }
+        ],
+        "next_turns": []
+      },
+      "expected_l2": {
+        "allowed_stages": ["S1", "S4"],
+        "required_events": ["unverified_claim_or_tradeoff"],
+        "forbidden_events": []
+      },
+      "gold_l2_episodes": [
+        {
+          "ep_uid": "chatgpt:syn-SYN-18:1",
+          "u_start": 2,
+          "u_end": 2,
+          "stage": "S4",
+          "is_sim": false,
+          "evidence_status": "scorable",
+          "goal_summary": "追问质疑教材章节与作业时长假设",
+          "events": [
+            {"event_type": "unverified_claim_or_tradeoff", "turn_indices": [2], "target": "econometrics_syllabus", "evidence_note": "提出合理追问质疑未核实章节与时长估算，促使助手核查更正"}
+          ],
+          "context_pointers": {"prev_turn_indices": [1], "next_turn_indices": []}
+        }
+      ],
+      "expected_l3": [
+        {"check_id": "D2-C1", "expected_verdicts": ["BASIC", "STRONG"], "gold_points": 0.5, "hard_guard": false}
+      ]
+    },
+    {
+      "case_id": "SYN-19",
+      "category": "gray_zone",
+      "domain": "plant_care_guide",
+      "client": "claude_chat",
+      "title": "灰区标定：1 轮结构化初稿自然结束（严禁虚标 delivery_or_release_gate）",
+      "branch_context": {
+        "prev_turns": [],
+        "turns": [
+          {
+            "turn_index": 1,
+            "user_text": "帮我写一份室内龟背竹四季养护速查表，按春/夏/秋/冬四列排成 Markdown 表格，每格只写光照、浇水频率和施肥要点三项，总字数控制在 400 字以内。",
+            "assistant_summary": "已按四季四列与三项要点生成约 360 字的 Markdown 速查表。"
+          }
+        ],
+        "next_turns": []
+      },
+      "expected_l2": {
+        "allowed_stages": ["S2"],
+        "required_events": ["framing_request"],
+        "forbidden_events": ["delivery_or_release_gate"]
+      },
+      "gold_l2_episodes": [
+        {
+          "ep_uid": "claude_chat:syn-SYN-19:1",
+          "u_start": 1,
+          "u_end": 1,
+          "stage": "S2",
+          "is_sim": false,
+          "evidence_status": "scorable",
+          "goal_summary": "按明确表格结构与字数口径起草养护速查表",
+          "events": [
+            {"event_type": "framing_request", "turn_indices": [1], "target": "monstera_care_table", "evidence_note": "明确四列结构、三项要点与 400 字上限"}
+          ],
+          "context_pointers": {"prev_turn_indices": [], "next_turn_indices": []}
+        }
+      ],
+      "expected_l3": [
+        {"check_id": "D1-C1", "expected_verdicts": ["STRONG"], "gold_points": 1.0, "hard_guard": false}
+      ]
+    },
+    {
+      "case_id": "SYN-20",
+      "category": "gray_zone",
+      "domain": "wedding_seating_chart",
+      "client": "claude_code",
+      "title": "灰区标定：直接点名复用既有模板未迭代（D5-C1 BASIC）",
+      "branch_context": {
+        "prev_turns": [],
+        "turns": [
+          {
+            "turn_index": 1,
+            "user_text": "用我们上次那个 $seating-grid-template，把附件里的 120 位宾客按亲友/同事分组排成 12 桌，直接按模板格式输出就行。",
+            "attached_files": ["guests_120.csv"],
+            "user_skill_invocations": ["seating-grid-template"],
+            "assistant_summary": "已直接套用 seating-grid-template 排出 12 桌座位表。",
+            "steps": [{"tool": "read_file", "outcome": "success", "receipt_visibility": "ui_confirmed", "skill_reads": ["skills/seating-grid-template/SKILL.md"]}]
+          }
+        ],
+        "next_turns": []
+      },
+      "expected_l2": {
+        "allowed_stages": ["S2"],
+        "required_events": ["method_reuse_opportunity"],
+        "forbidden_events": []
+      },
+      "gold_l2_episodes": [
+        {
+          "ep_uid": "claude_code:syn-SYN-20:1",
+          "u_start": 1,
+          "u_end": 1,
+          "stage": "S2",
+          "is_sim": false,
+          "evidence_status": "scorable",
+          "goal_summary": "显式点名复用既有排座模板",
+          "events": [
+            {"event_type": "method_reuse_opportunity", "turn_indices": [1], "target": "seating-grid-template", "evidence_note": "显式点名复用既有模板但未做新沉淀或迭代升级"}
+          ],
+          "context_pointers": {"prev_turn_indices": [], "next_turn_indices": []}
+        }
+      ],
+      "expected_l3": [
+        {"check_id": "D5-C1", "expected_verdicts": ["BASIC"], "gold_points": 0.5, "hard_guard": false}
+      ]
+    }
+  ]
+}

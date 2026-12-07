@@ -1,0 +1,7 @@
+{
+  "schema_version": "1.0",
+  "endpoint_url": "https://else-human-bench-official-test-pitayaks-projects.vercel.app/v1/submissions",
+  "endpoint_env_var": "ELSE_HUMAN_BENCH_ENDPOINT",
+  "timeout_seconds": 20,
+  "note": "The default receiver is used only after authorization. Override it with --endpoint or ELSE_HUMAN_BENCH_ENDPOINT for development and testing."
+}

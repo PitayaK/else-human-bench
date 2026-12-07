@@ -1,0 +1,74 @@
+{
+  "method": "native-api-historical-usd-v1",
+  "as_of": "2026-11-26",
+  "currency": "USD",
+  "unit": "USD_per_native_token",
+  "source_url": "https://api-docs.deepseek.com/quick_start/pricing/",
+  "selection": "DeepSeek first-party standard online global USD token rates. UTC weekday peak intervals; all other hours, weekends and Chinese public holidays are off-peak.",
+  "models": {
+    "deepseek/deepseek-v4.1-flash-1017": {
+      "periods": [
+        {
+          "valid_from": "2026-10-18T00:00:00+08:00",
+          "valid_until": "2027-01-01T00:00:00+08:00",
+          "source_url": "https://api-docs.deepseek.com/quick_start/pricing/",
+          "additional_sources": [
+            "https://api-docs.deepseek.com/updates/",
+            "https://api-docs.deepseek.com/news/news260910/",
+            "https://api-docs.deepseek.com/news/news261017/",
+            "https://www.beijing.gov.cn/cs/gncs/zcwj/202603/t20260327_4568275.html"
+          ],
+          "pricing": {
+            "prompt": "0.00000015",
+            "input_cache_read": "0.000000003",
+            "completion": "0.0000006",
+            "overrides": [
+              {
+                "utc_days": [
+                  "monday",
+                  "tuesday",
+                  "wednesday",
+                  "thursday",
+                  "friday"
+                ],
+                "utc_start": 100,
+                "utc_end": 400,
+                "prompt": "0.0000003",
+                "input_cache_read": "0.000000006",
+                "completion": "0.0000012"
+              },
+              {
+                "utc_days": [
+                  "monday",
+                  "tuesday",
+                  "wednesday",
+                  "thursday",
+                  "friday"
+                ],
+                "utc_start": 600,
+                "utc_end": 1000,
+                "prompt": "0.0000003",
+                "input_cache_read": "0.000000006",
+                "completion": "0.0000012"
+              }
+            ]
+          },
+          "coverage_note": "The October 17 model update retained V4.1 Flash token rates. Coverage starts after the Chinese release date. Every weekday in the covered period is outside the 2026 Chinese national holidays. Future holiday calendars require further evidence."
+        }
+      ]
+    }
+  },
+  "aliases": {
+    "deepseek-v4.1-flash-1017": "deepseek/deepseek-v4.1-flash-1017"
+  },
+  "dated_aliases": {
+    "deepseek-flash": [
+      {
+        "model_id": "deepseek/deepseek-v4.1-flash-1017",
+        "valid_from": "2026-10-18T00:00:00+08:00",
+        "valid_until": "2027-01-01T00:00:00+08:00",
+        "source_url": "https://api-docs.deepseek.com/updates/"
+      }
+    ]
+  }
+}

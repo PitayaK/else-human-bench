@@ -1,0 +1,67 @@
+{
+  "method": "native-api-historical-usd-v1",
+  "as_of": "2026-11-26",
+  "currency": "USD",
+  "unit": "USD_per_native_token",
+  "models": {
+    "anthropic/claude-opus-4-7": {
+      "periods": [
+        {
+          "valid_from": "2026-04-17T00:00:00Z",
+          "valid_until": "2026-05-12T00:00:00Z",
+          "source_url": "https://www.anthropic.com/news/claude-opus-4-7",
+          "additional_sources": [],
+          "pricing": {
+            "prompt": "0.000005",
+            "completion": "0.000025"
+          }
+        },
+        {
+          "valid_from": "2026-05-12T00:00:00Z",
+          "valid_until": "2026-11-27T00:00:00Z",
+          "source_url": "https://www-cdn.anthropic.com/files/4zrzovbb/website/5678bc2f5978e5bcd4f1fe7c14b2c72284dcf9f8.pdf",
+          "additional_sources": [
+            "https://www-cdn.anthropic.com/files/4zrzovbb/website/3684c2faafb97418665782cea0001f439f74b1d2.pdf",
+            "https://assets.claude.com/5633dc848caa431115468f31c7085d695bbfb9cc.pdf",
+            "https://platform.claude.com/docs/en/about-claude/pricing"
+          ],
+          "pricing": {
+            "prompt": "0.000005",
+            "completion": "0.000025",
+            "input_cache_read": "0.0000005",
+            "input_cache_write": "0.00000625",
+            "input_cache_write_1h": "0.00001"
+          }
+        }
+      ]
+    },
+    "anthropic/claude-opus-4-8": {
+      "periods": [
+        {
+          "valid_from": "2026-05-27T00:00:00Z",
+          "valid_until": "2026-11-27T00:00:00Z",
+          "source_url": "https://www-cdn.anthropic.com/files/4zrzovbb/website/3684c2faafb97418665782cea0001f439f74b1d2.pdf",
+          "additional_sources": [
+            "https://www.anthropic.com/news/claude-opus-4-8",
+            "https://assets.claude.com/5633dc848caa431115468f31c7085d695bbfb9cc.pdf",
+            "https://platform.claude.com/docs/en/about-claude/pricing"
+          ],
+          "pricing": {
+            "prompt": "0.000005",
+            "completion": "0.000025",
+            "input_cache_read": "0.0000005",
+            "input_cache_write": "0.00000625",
+            "input_cache_write_1h": "0.00001"
+          }
+        }
+      ]
+    }
+  },
+  "aliases": {
+    "claude-opus-4-7": "anthropic/claude-opus-4-7",
+    "claude-opus-4-8": "anthropic/claude-opus-4-8"
+  },
+  "coverage_notes": [
+    "The 4.7 launch announcement is date-only. This catalog begins the release evidence on the next UTC day and supplies cache rates from the first dated full card used here."
+  ]
+}

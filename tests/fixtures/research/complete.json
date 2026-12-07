@@ -1,0 +1,457 @@
+{
+  "submission_meta": {
+    "schema_version": "3.0",
+    "submission_id": "00000000-0000-4000-8000-000000000001",
+    "os_family": "macos",
+    "bench_versions": {
+      "l1_revision": 4,
+      "metrics_revision": 3,
+      "l2_spec_version": "3.0",
+      "l3_rubric_version": "3.0",
+      "scoring_version": "3.0"
+    },
+    "observation_window": {
+      "since_month": "2026-01",
+      "until_month": "2026-06",
+      "observed_span_days": 30
+    },
+    "install_dedup_hash": "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2"
+  },
+  "judge_calibration": {
+    "host_harness": "codex_cli",
+    "execution_mode": "local_cli",
+    "l2_model": "gpt-5.6-sol",
+    "l3_model": "gpt-5.6-sol",
+    "calibration_status": "calibrated",
+    "l2_canary": null,
+    "l3_canary": null,
+    "l2_reasoning_effort": "low",
+    "l3_reasoning_effort": "medium",
+    "canary_suite_id": "synthetic-canary-20-v2",
+    "canary_sha256": "a51fcab32bb9bb05"
+  },
+  "capability_profile": {
+    "composite": {
+      "graduation_status": "graduated",
+      "final_score_pct": 46.67,
+      "reliable_dimensions_count": 5,
+      "blind_spot_dimensions": []
+    },
+    "dimensions": {
+      "D1": {
+        "raw_score_pct": 100,
+        "source_blind_spot": false,
+        "credit_score_pct": 100,
+        "effective_n": 10
+      },
+      "D2": {
+        "raw_score_pct": 50,
+        "source_blind_spot": false,
+        "credit_score_pct": 50,
+        "effective_n": 10
+      },
+      "D3": {
+        "raw_score_pct": 0,
+        "source_blind_spot": false,
+        "credit_score_pct": 0,
+        "effective_n": 10
+      },
+      "D4": {
+        "raw_score_pct": 83.33,
+        "source_blind_spot": false,
+        "credit_score_pct": 83.33,
+        "effective_n": 9
+      },
+      "D5": {
+        "raw_score_pct": 0,
+        "source_blind_spot": false,
+        "credit_score_pct": 0,
+        "effective_n": 10
+      }
+    },
+    "checks": {
+      "D1-C1": {
+        "strong": 10,
+        "basic": 0,
+        "fail": 0,
+        "excluded_model_only": 0,
+        "not_triggered_count": 0,
+        "weighted_strong": 20,
+        "weighted_basic": 0,
+        "weighted_fail": 0,
+        "weight_sq_sum": 40
+      },
+      "D1-C2": {
+        "strong": 0,
+        "basic": 0,
+        "fail": 0,
+        "excluded_model_only": 0,
+        "not_triggered_count": 0,
+        "weighted_strong": 0,
+        "weighted_basic": 0,
+        "weighted_fail": 0,
+        "weight_sq_sum": 0
+      },
+      "D1-C3": {
+        "strong": 0,
+        "basic": 0,
+        "fail": 0,
+        "excluded_model_only": 0,
+        "not_triggered_count": 0,
+        "weighted_strong": 0,
+        "weighted_basic": 0,
+        "weighted_fail": 0,
+        "weight_sq_sum": 0
+      },
+      "D2-C1": {
+        "strong": 0,
+        "basic": 0,
+        "fail": 0,
+        "excluded_model_only": 0,
+        "not_triggered_count": 0,
+        "weighted_strong": 0,
+        "weighted_basic": 0,
+        "weighted_fail": 0,
+        "weight_sq_sum": 0
+      },
+      "D2-C2": {
+        "strong": 0,
+        "basic": 0,
+        "fail": 0,
+        "excluded_model_only": 0,
+        "not_triggered_count": 0,
+        "weighted_strong": 0,
+        "weighted_basic": 0,
+        "weighted_fail": 0,
+        "weight_sq_sum": 0
+      },
+      "D2-C3": {
+        "strong": 0,
+        "basic": 10,
+        "fail": 0,
+        "excluded_model_only": 0,
+        "not_triggered_count": 0,
+        "weighted_strong": 0,
+        "weighted_basic": 20,
+        "weighted_fail": 0,
+        "weight_sq_sum": 40
+      },
+      "D3-C1": {
+        "strong": 0,
+        "basic": 0,
+        "fail": 10,
+        "excluded_model_only": 0,
+        "not_triggered_count": 0,
+        "weighted_strong": 0,
+        "weighted_basic": 0,
+        "weighted_fail": 20,
+        "weight_sq_sum": 40
+      },
+      "D3-C2": {
+        "strong": 0,
+        "basic": 0,
+        "fail": 0,
+        "excluded_model_only": 0,
+        "not_triggered_count": 0,
+        "weighted_strong": 0,
+        "weighted_basic": 0,
+        "weighted_fail": 0,
+        "weight_sq_sum": 0
+      },
+      "D3-C3": {
+        "strong": 0,
+        "basic": 0,
+        "fail": 0,
+        "excluded_model_only": 0,
+        "not_triggered_count": 0,
+        "weighted_strong": 0,
+        "weighted_basic": 0,
+        "weighted_fail": 0,
+        "weight_sq_sum": 0
+      },
+      "D4-C1": {
+        "strong": 5,
+        "basic": 5,
+        "fail": 0,
+        "excluded_model_only": 0,
+        "not_triggered_count": 0,
+        "weighted_strong": 10,
+        "weighted_basic": 5,
+        "weighted_fail": 0,
+        "weight_sq_sum": 25
+      },
+      "D5-C1": {
+        "strong": 0,
+        "basic": 0,
+        "fail": 0,
+        "excluded_model_only": 0,
+        "not_triggered_count": 0,
+        "weighted_strong": 0,
+        "weighted_basic": 0,
+        "weighted_fail": 0,
+        "weight_sq_sum": 0
+      },
+      "D5-C2": {
+        "strong": 0,
+        "basic": 0,
+        "fail": 10,
+        "excluded_model_only": 0,
+        "not_triggered_count": 0,
+        "weighted_strong": 0,
+        "weighted_basic": 0,
+        "weighted_fail": 20,
+        "weight_sq_sum": 40
+      }
+    },
+    "actor_attribution_counts": {
+      "global": {
+        "human_authored": 50,
+        "human_selected_ai_proposal": 0,
+        "human_conditional_delegation": 0,
+        "upstream_agent_prompt_excluded": 0,
+        "model_only_uncredited": 0
+      },
+      "by_dimension": {
+        "D1": {
+          "human_authored": 10,
+          "human_selected_ai_proposal": 0,
+          "human_conditional_delegation": 0,
+          "upstream_agent_prompt_excluded": 0,
+          "model_only_uncredited": 0
+        },
+        "D2": {
+          "human_authored": 10,
+          "human_selected_ai_proposal": 0,
+          "human_conditional_delegation": 0,
+          "upstream_agent_prompt_excluded": 0,
+          "model_only_uncredited": 0
+        },
+        "D3": {
+          "human_authored": 10,
+          "human_selected_ai_proposal": 0,
+          "human_conditional_delegation": 0,
+          "upstream_agent_prompt_excluded": 0,
+          "model_only_uncredited": 0
+        },
+        "D4": {
+          "human_authored": 10,
+          "human_selected_ai_proposal": 0,
+          "human_conditional_delegation": 0,
+          "upstream_agent_prompt_excluded": 0,
+          "model_only_uncredited": 0
+        },
+        "D5": {
+          "human_authored": 10,
+          "human_selected_ai_proposal": 0,
+          "human_conditional_delegation": 0,
+          "upstream_agent_prompt_excluded": 0,
+          "model_only_uncredited": 0
+        }
+      }
+    },
+    "episode_stage_counts": {
+      "S2": 12,
+      "S3": 12,
+      "S4": 36
+    },
+    "event_type_counts": {
+      "framing_request": 10,
+      "constrained_change": 0,
+      "unverified_claim_or_tradeoff": 0,
+      "external_fault_report": 0,
+      "agent_drift_or_stall": 10,
+      "delivery_or_release_gate": 10,
+      "revision_feedback": 0,
+      "decision_fork": 10,
+      "method_reuse_opportunity": 0,
+      "cross_session_handoff": 10
+    },
+    "event_arc_counts": {
+      "framing_request": 10,
+      "constrained_change": 0,
+      "unverified_claim_or_tradeoff": 0,
+      "external_fault_report": 0,
+      "agent_drift_or_stall": 10,
+      "delivery_or_release_gate": 10,
+      "revision_feedback": 0,
+      "decision_fork": 10,
+      "method_reuse_opportunity": 0,
+      "cross_session_handoff": 10
+    },
+    "coverage": {
+      "sessions_evaluated": 35,
+      "total_turns": 300,
+      "scorable_turns": 300,
+      "s0_turns": 0,
+      "unscorable_evidence_gap_turns": 0,
+      "input_limit_turns": 0,
+      "input_limit_sessions": 0,
+      "d5_blind_spot_sessions": 0,
+      "claude_blind_openings": 0,
+      "evidence_gap_ratio": 0.0,
+      "project_blind_excluded_candidates": {
+        "D1-C1": 0,
+        "D1-C3": 0
+      },
+      "capture_degraded": false,
+      "execution_status": "completed",
+      "full_snapshot_gap_stats": {
+        "non_noise_sessions": 50,
+        "total_turns": 450,
+        "gap_turns": 0
+      },
+      "sampling": {
+        "policy": "stratified_sessions",
+        "total_snapshot_sessions": 50,
+        "total_scorable_sessions": 50,
+        "sampled_sessions": 35,
+        "completed_sessions": 35,
+        "weighted": true,
+        "episodes": {
+          "total_episodes": 60,
+          "eligible_episodes": 60,
+          "selected_episodes": 50,
+          "completed_episodes": 50
+        },
+        "dimension_coverage": {},
+        "filtered_run": false
+      },
+      "execution": {
+        "l2_completed_sessions": 35,
+        "l3_selected_episodes": 50,
+        "l3_completed_episodes": 50,
+        "l3_failed_episodes": 0,
+        "l2_failure_ratio": 0,
+        "l3_execution_gap_ratio": 0,
+        "l2_requested_sessions": 35,
+        "l2_failed_sessions": 0
+      },
+      "execution_degraded": false
+    },
+    "weighted_actor_attribution_counts": {
+      "global": {
+        "human_authored": 95,
+        "human_selected_ai_proposal": 0,
+        "human_conditional_delegation": 0,
+        "upstream_agent_prompt_excluded": 0,
+        "model_only_uncredited": 0
+      },
+      "by_dimension": {
+        "D1": {
+          "human_authored": 20,
+          "human_selected_ai_proposal": 0,
+          "human_conditional_delegation": 0,
+          "upstream_agent_prompt_excluded": 0,
+          "model_only_uncredited": 0
+        },
+        "D2": {
+          "human_authored": 20,
+          "human_selected_ai_proposal": 0,
+          "human_conditional_delegation": 0,
+          "upstream_agent_prompt_excluded": 0,
+          "model_only_uncredited": 0
+        },
+        "D3": {
+          "human_authored": 20,
+          "human_selected_ai_proposal": 0,
+          "human_conditional_delegation": 0,
+          "upstream_agent_prompt_excluded": 0,
+          "model_only_uncredited": 0
+        },
+        "D4": {
+          "human_authored": 15,
+          "human_selected_ai_proposal": 0,
+          "human_conditional_delegation": 0,
+          "upstream_agent_prompt_excluded": 0,
+          "model_only_uncredited": 0
+        },
+        "D5": {
+          "human_authored": 20,
+          "human_selected_ai_proposal": 0,
+          "human_conditional_delegation": 0,
+          "upstream_agent_prompt_excluded": 0,
+          "model_only_uncredited": 0
+        }
+      }
+    },
+    "weighted_episode_stage_counts": {
+      "S2": 24,
+      "S3": 24,
+      "S4": 72
+    },
+    "weighted_event_type_counts": {
+      "framing_request": 20,
+      "constrained_change": 0,
+      "unverified_claim_or_tradeoff": 0,
+      "external_fault_report": 0,
+      "agent_drift_or_stall": 20,
+      "delivery_or_release_gate": 20,
+      "revision_feedback": 0,
+      "decision_fork": 20,
+      "method_reuse_opportunity": 0,
+      "cross_session_handoff": 20
+    },
+    "weighted_event_arc_counts": {
+      "framing_request": 20,
+      "constrained_change": 0,
+      "unverified_claim_or_tradeoff": 0,
+      "external_fault_report": 0,
+      "agent_drift_or_stall": 20,
+      "delivery_or_release_gate": 20,
+      "revision_feedback": 0,
+      "decision_fork": 20,
+      "method_reuse_opportunity": 0,
+      "cross_session_handoff": 20
+    }
+  },
+  "telemetry_m_summary": {
+    "M1": {
+      "active_days": 20,
+      "sessions_total": 50,
+      "human_turns_total": 450,
+      "token_usage": {
+        "total_tokens": 123000,
+        "coverage": {
+          "sessions_total": 50,
+          "sessions_with_observed_usage": 45,
+          "sessions_without_observed_usage": 5,
+          "sessions_with_session_only_usage": 0,
+          "observed_turns": 400,
+          "total_turns": 450
+        },
+        "top_models": [
+          {
+            "model": "gpt-5.6-sol",
+            "token_share_pct": 92.5
+          },
+          {
+            "model": "unattributed",
+            "token_share_pct": 7.5
+          }
+        ]
+      },
+      "clients_present": [
+        "claude_code",
+        "codex"
+      ],
+      "by_client": {
+        "claude_code": {
+          "sessions": 15,
+          "human_turns": 120
+        },
+        "codex": {
+          "sessions": 35,
+          "human_turns": 330
+        }
+      }
+    },
+    "M2": {
+      "complete_run_inputs": 100,
+      "complete_run_steps": 240
+    },
+    "M5": {
+      "assets_reused_later": 2,
+      "assets_insufficient_followup": 1
+    }
+  }
+}

@@ -1,0 +1,15 @@
+outputs/
+__pycache__/
+*.py[cod]
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite-journal
+.DS_Store
+.venv/
+anonymous_submission.json
+*.anonymous_submission.json.*.tmp
+.*.research-*.json
+.research-upload-*
+.research-consent.json
+.research-authorized-receipt.json

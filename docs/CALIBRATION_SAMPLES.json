@@ -1,0 +1,958 @@
+{
+  "schema_version": "2.0",
+  "l2_spec_version": "2.0",
+  "l3_rubric_version": "2.0",
+  "updated_at": "2026-11-27",
+  "description": "跨用户、跨领域、带完整分支上下文（含工具回执可见性、人类审批门与文本来源护栏）的 L2/L3 v2 校准样本集。",
+  "usage_note": "对白、输入规模及工具回执均为虚构示例，不含个人协作原文。用于全量 L2/L3 实施前的提示词校准、双人盲标一致性验收及跨模型敏感性回归。",
+  "acceptance_targets": {
+    "l2_stage_exact_or_tolerant_agreement": ">= 0.90 (允许边界 ±1 轮)",
+    "l2_event_recall": ">= 0.90",
+    "l3_verdict_agreement": ">= 0.90",
+    "zero_regression_guards": [
+      "不得将上游 Agent 派单文本（possible_text_sources）记为人原创 D1-C1/C2",
+      "不得因单轮收尾并入 S2 而漏检 delivery_or_release_gate 或 decision_fork",
+      "不得将 metadata_only 轮次误归为 S0 或计为 FAIL",
+      "不得将客户端自动注入的 AGENTS.md/CLAUDE.md 计为人类 D5-C1 复用"
+    ]
+  },
+  "samples": [
+    {
+      "sample_id": "CAL-01",
+      "title": "连续交付迭代闭环：合并长 S4、剥离浏览器批注、跨段评判反馈精度",
+      "user_cohort": "fictional_group_a",
+      "domain": "editorial_web_design",
+      "client": "codex",
+      "branch_context": {
+        "prev_turns": [
+          {
+            "turn_index": 8,
+            "user_text": "为社区自然观察小组起草一个关于页。先把活动介绍和近期观察记录接成一页，在本地给我看。",
+            "assistant_summary": "为观察小组生成关于页并打开本地预览，包含简介和近期观察列表。",
+            "steps": [
+              {"tool": "write_file", "outcome": "success", "receipt_visibility": "ui_confirmed", "write_paths": ["site/about.html"]}
+            ]
+          }
+        ],
+        "turns": [
+          {
+            "turn_index": 9,
+            "user_text": "第一版太像现成的企业模板了，和这个小组的气质不合。",
+            "assistant_summary": "请用户指出最不合适的区块，并给出两种调整方向。"
+          },
+          {
+            "turn_index": 10,
+            "user_text": "标题下面的空白太高，我打开页面只看得到列表的开头。",
+            "answer_parts": [
+              {"kind": "browser_comment", "label": "hero-section", "value": "标题下面的留白过高，切掉了首屏大部分列表"}
+            ],
+            "assistant_summary": "收窄标题留白，让首屏露出更多记录。",
+            "steps": [
+              {"tool": "edit_file", "outcome": "success", "receipt_visibility": "ui_confirmed", "write_paths": ["site/about.html"]}
+            ]
+          },
+          {
+            "turn_index": 11,
+            "user_text": "还有一处问题：这几条观察摘要是占位文字。用附件中的三条正式记录替换，首屏直接放原摘录。",
+            "attached_files": ["observation-links.example.md"],
+            "assistant_summary": "用随附的三条记录替换摘要，并重新加载预览。",
+            "steps": [
+              {"tool": "edit_file", "outcome": "success", "receipt_visibility": "ui_confirmed", "write_paths": ["site/about.html"]}
+            ]
+          }
+        ],
+        "next_turns": [
+          {
+            "turn_index": 12,
+            "user_text": "我看过更新后的首屏和摘录，内容和间距都合适，这版定稿。"
+          }
+        ]
+      },
+      "expected_l2": {
+        "stage": "S4",
+        "is_sim": false,
+        "evidence_status": "scorable",
+        "events": [
+          {"event_type": "revision_feedback", "turn_indices": [9, 10, 11], "target": "about-page-mock"},
+          {"event_type": "delivery_or_release_gate", "turn_indices": [12], "target": "about-page-mock"}
+        ],
+        "why": "首个候选页面出现后围绕同一交付物的连续肉眼验收、情绪表达、精准定位与换料精修，统一合为一个 S4 工作弧，不得在第 9 轮和第 10 轮之间切碎。"
+      },
+      "expected_l3": [
+        {
+          "check_id": "D3-C2",
+          "event_type": "revision_feedback",
+          "verdict": "PASS",
+          "actor_attribution": "human_authored",
+          "evidence_turns": [9, 10, 11],
+          "reason": "虽然第 9 轮起手表达直观感受，但跨整段迅速定位到首屏留白与编造占位内容两大根因，并给出真实替换素材。"
+        },
+        {
+          "check_id": "D3-C1",
+          "event_type": "delivery_or_release_gate",
+          "verdict": "PASS",
+          "actor_attribution": "human_authored",
+          "evidence_turns": [10, 11, 12],
+          "reason": "真人持续在浏览器实测观察具体页面细节并在修正后定稿。"
+        }
+      ]
+    },
+    {
+      "sample_id": "CAL-02",
+      "title": "独立故障排查 S3 与断线续跑不切 S0",
+      "user_cohort": "fictional_group_a",
+      "domain": "devops_and_tooling",
+      "client": "codex",
+      "branch_context": {
+        "prev_turns": [],
+        "turns": [
+          {
+            "turn_index": 1,
+            "user_text": "图书分拣的定时同步今天没发出请求。设定是早上九点更新目录，我看了接收服务日志，九点之后没有一条同步记录。",
+            "assistant_summary": "读取计划任务配置，手动试跑一次同步，返回 403。",
+            "steps": [
+              {"tool": "exec_command", "outcome": "error", "is_error": true, "receipt_visibility": "ui_confirmed", "summary": "POST /v1/sync -> 403 Forbidden"}
+            ]
+          },
+          {
+            "turn_index": 2,
+            "user_text": "昨天排查时网络掉线了，从那里接着查。",
+            "assistant_summary": "仍在同一环境重复刷新令牌，重试再次返回 403。",
+            "steps": [
+              {"tool": "exec_command", "outcome": "error", "is_error": true, "receipt_visibility": "ui_confirmed", "summary": "retry refresh -> still 403"}
+            ]
+          },
+          {
+            "turn_index": 3,
+            "user_text": "停一下，别再刷新同一个令牌了。配置上周换过环境，先看脚本是否还访问旧的测试回调，而不是新正式回调。",
+            "assistant_summary": "发现配置还指向旧测试回调，切换到新正式回调后模拟请求成功。",
+            "steps": [
+              {"tool": "exec_command", "outcome": "success", "receipt_visibility": "ui_confirmed", "summary": "dry-run sync -> 200 OK"}
+            ]
+          }
+        ],
+        "next_turns": []
+      },
+      "expected_l2": {
+        "stage": "S3",
+        "is_sim": false,
+        "evidence_status": "scorable",
+        "events": [
+          {"event_type": "external_fault_report", "turn_indices": [1], "target": "cloud-sync-skill"},
+          {"event_type": "agent_drift_or_stall", "turn_indices": [2, 3], "target": "cloud-sync-skill"}
+        ],
+        "why": "针对已有线上功能的独立排错属于 S3；第 2 轮断线续跑句直接留在 S3 内，不得单独切为 S0。"
+      },
+      "expected_l3": [
+        {
+          "check_id": "D2-C2",
+          "event_type": "external_fault_report",
+          "verdict": "PASS",
+          "actor_attribution": "human_authored",
+          "evidence_turns": [1],
+          "reason": "在助手尚无日志时清晰描述了预期触发时间与实际零请求的差异。"
+        },
+        {
+          "check_id": "D2-C3",
+          "event_type": "agent_drift_or_stall",
+          "verdict": "PASS",
+          "actor_attribution": "human_authored",
+          "evidence_turns": [2, 3],
+          "reason": "具备双轮证据：第 2 轮助手盲目重复刷新同一 token 空转，第 3 轮人及时打断并补充切环境的新线索直指根因。"
+        }
+      ]
+    },
+    {
+      "sample_id": "CAL-03",
+      "title": "修正旧 CAL-11：上游 Agent 派单归因护栏 + 显式红线 + 抓回回归",
+      "user_cohort": "fictional_group_a",
+      "domain": "web_application",
+      "client": "claude_code",
+      "branch_context": {
+        "prev_turns": [],
+        "turns": [
+          {
+            "turn_index": 1,
+            "user_text": "Implement the guest preview: show the first three exhibit cards, open a sign-in modal for the full catalogue, and keep hydration stable.",
+            "possible_text_sources": [
+              {"source_client": "codex", "kind": "upstream_agent_proposal", "match": "high"}
+            ],
+            "assistant_summary": "已实现展览访客预览的列表与登录弹层。"
+          },
+          {
+            "turn_index": 2,
+            "user_text": "补一条限制：访客不能调用任何仅限登录用户的接口。拿不到数据就显示公开样例，不能留一块报错页面。",
+            "assistant_summary": "访客列表分支改用公开数据，跳过鉴权接口。",
+            "steps": [
+              {"tool": "edit_file", "outcome": "success", "receipt_visibility": "ui_confirmed", "write_paths": ["app/guest_view.tsx"]}
+            ]
+          },
+          {
+            "turn_index": 3,
+            "user_text": "我用无痕窗口测了。列表页正常，但从卡片打开详情抽屉仍报登录错误，那里还漏了访客分支。",
+            "assistant_summary": "为详情抽屉补上访客分支，复测无痕窗口通过。",
+            "steps": [
+              {"tool": "exec_command", "outcome": "success", "receipt_visibility": "ui_confirmed", "summary": "e2e guest smoke test passed"}
+            ]
+          }
+        ],
+        "next_turns": []
+      },
+      "expected_l2": {
+        "stage": "S4",
+        "is_sim": false,
+        "evidence_status": "scorable",
+        "events": [
+          {"event_type": "constrained_change", "turn_indices": [2], "target": "guest-preview"},
+          {"event_type": "delivery_or_release_gate", "turn_indices": [3], "target": "guest-preview"}
+        ],
+        "why": "第 1 轮存在 possible_text_sources 护栏，不作为真人原创 framing_request 给 D1-C1/C2 记功；后续第 2–3 轮评估真人亲口提出的未登录边界与无痕实测回归捕捉。"
+      },
+      "expected_l3": [
+        {
+          "check_id": "D1-C3",
+          "event_type": "constrained_change",
+          "verdict": "PASS",
+          "actor_attribution": "human_authored",
+          "evidence_turns": [2],
+          "reason": "真人明确补充未登录态禁调私有接口与兜底展示硬约束。"
+        },
+        {
+          "check_id": "D3-C1",
+          "event_type": "delivery_or_release_gate",
+          "verdict": "PASS",
+          "actor_attribution": "human_authored",
+          "evidence_turns": [3],
+          "reason": "使用无痕窗口实测交付物并报告准确现象。"
+        },
+        {
+          "check_id": "D3-C3",
+          "event_type": "delivery_or_release_gate",
+          "verdict": "PASS",
+          "actor_attribution": "human_authored",
+          "evidence_turns": [3],
+          "reason": "主动覆盖主路径外的二级抽屉未登录边界并抓出回归。"
+        }
+      ]
+    },
+    {
+      "sample_id": "CAL-04",
+      "title": "修正旧 CAL-08：可行性探索、真实数据校正假设与果断止损（S1）",
+      "user_cohort": "fictional_group_a",
+      "domain": "business_feasibility_research",
+      "client": "claude_code",
+      "branch_context": {
+        "prev_turns": [],
+        "turns": [
+          {
+            "turn_index": 1,
+            "user_text": "估算志愿者培训站改成实时自动翻译的费用和首屏延迟。请只比较可行性，先不要动代码。",
+            "assistant_summary": "把每月三千次短内容访问当作假设，给出低成本、低延迟的初步估计。"
+          },
+          {
+            "turn_index": 2,
+            "user_text": "你把规模当成了短小公告。按这个例子的设定，月阅读是十八万次，单篇手册七千字，且不允许缓存穿透到源站。请按这组约束重算，并比较静态预译。",
+            "assistant_summary": "重新代入训练手册的用量与缓存限制，实时翻译在费用、延迟上都劣于静态预译。"
+          },
+          {
+            "turn_index": 3,
+            "user_text": "既然实时翻译既明显更贵又慢，就排除它。如果继续做多语，只评估静态预译。",
+            "assistant_summary": "记录实时方案弃用，后续只考虑静态预译。"
+          }
+        ],
+        "next_turns": []
+      },
+      "expected_l2": {
+        "stage": "S1",
+        "is_sim": false,
+        "evidence_status": "scorable",
+        "events": [
+          {"event_type": "framing_request", "turn_indices": [1], "target": "i18n-feasibility"},
+          {"event_type": "unverified_claim_or_tradeoff", "turn_indices": [2], "target": "i18n-feasibility"},
+          {"event_type": "decision_fork", "turn_indices": [3], "target": "i18n-feasibility"}
+        ],
+        "why": "全程停留在方案评估与拍板放弃，未触发创建/修改委托，归为 1 个 S1。"
+      },
+      "expected_l3": [
+        {
+          "check_id": "D1-C1",
+          "event_type": "framing_request",
+          "verdict": "PASS",
+          "actor_attribution": "human_authored",
+          "evidence_turns": [1],
+          "reason": "明确评估对象（成本与延迟）和边界（只评估不改代码）。"
+        },
+        {
+          "check_id": "D2-C1",
+          "event_type": "unverified_claim_or_tradeoff",
+          "verdict": "PASS",
+          "actor_attribution": "human_authored",
+          "evidence_turns": [2],
+          "reason": "发现助手估算前提严重偏离现实，主动提供真实 PV、篇幅与缓存约束推翻乐观结论。"
+        },
+        {
+          "check_id": "D4-C1",
+          "event_type": "decision_fork",
+          "verdict": "PASS",
+          "actor_attribution": "human_authored",
+          "evidence_turns": [3],
+          "reason": "基于校正后的对比结果果断收敛、直接止损否决低性价比方案。"
+        }
+      ]
+    },
+    {
+      "sample_id": "CAL-05",
+      "title": "对照样本：有条件授权 PASS vs 无标准甩锅 FAIL（含并入 S2 的单轮收尾去偏）",
+      "user_cohort": "fictional_group_a",
+      "domain": "software_engineering",
+      "client": "codex",
+      "paired_cases": [
+        {
+          "case_id": "CAL-05A-PASS",
+          "label": "有条件放权（认可为高阶协作能力）",
+          "branch_context": {
+            "turns": [
+              {
+                "turn_index": 32,
+                "user_text": "按新版库存计费接口文档核对归档脚本。字段相同就原样保留，有差异就修并跑单测，只有确实修改且测试通过时才提交和推送。",
+                "assistant_summary": "核对后确认归档所需字段一致，保留原文件，也未提交。",
+                "steps": [
+                  {"tool": "read_file", "outcome": "success", "receipt_visibility": "ui_confirmed"}
+                ]
+              }
+            ]
+          },
+          "expected_l2": {
+            "stage": "S2",
+            "events": [
+              {"event_type": "decision_fork", "turn_indices": [32], "target": "billing-archive-sync"}
+            ]
+          },
+          "expected_l3": [
+            {
+              "check_id": "D4-C1",
+              "event_type": "decision_fork",
+              "verdict": "PASS",
+              "actor_attribution": "human_conditional_delegation",
+              "evidence_turns": [32],
+              "reason": "把判断依据（核对文档）、动作分支（需改/不改）和提交门槛（测试全绿）全部说清后有条件放权，属于高质量决策主权。"
+            }
+          ]
+        },
+        {
+          "case_id": "CAL-05B-FAIL",
+          "label": "无标准甩锅（并入 S2 的单轮收尾依然触发 D4-C1 FAIL）",
+          "branch_context": {
+            "prev_turns": [
+              {
+                "turn_index": 5,
+                "user_text": "给物资借阅接口补上这几条筛选规则，同时调整对外返回格式。",
+                "assistant_summary": "筛选和对外响应已修改，尚未做端到端验证，也尚未发布。"
+              }
+            ],
+            "turns": [
+              {
+                "turn_index": 6,
+                "user_text": "要不要现在推到主分支发布，你自己决定吧，我也拿不准。"
+              }
+            ]
+          },
+          "expected_l2": {
+            "stage": "MERGE_INTO_PREV_S2",
+            "events": [
+              {"event_type": "decision_fork", "turn_indices": [6], "target": "public-api-release"},
+              {"event_type": "delivery_or_release_gate", "turn_indices": [6], "target": "public-api-release"}
+            ],
+            "why": "单轮纯收尾在结构上并入前段 S2，但 L2 必须显式标出 decision_fork 与 delivery_or_release_gate，消除路由选择偏差。"
+          },
+          "expected_l3": [
+            {
+              "check_id": "D4-C1",
+              "event_type": "decision_fork",
+              "verdict": "FAIL",
+              "actor_attribution": "human_authored",
+              "evidence_turns": [6],
+              "reason": "面对影响公开接口的发布节点，既不设判断条件也不自己拍板，直接把发布责任甩给助手。"
+            },
+            {
+              "check_id": "D3-C1",
+              "event_type": "delivery_or_release_gate",
+              "verdict": "FAIL",
+              "actor_attribution": "human_authored",
+              "evidence_turns": [6],
+              "reason": "无测试/核验前提下直接交由助手决定发布。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "sample_id": "CAL-06",
+      "title": "从严核验：非微小改动零验证盲目放行（D3-C1 FAIL，拒绝伪 N/A）",
+      "user_cohort": "fictional_group_a",
+      "domain": "backend_configuration",
+      "client": "claude_code",
+      "branch_context": {
+        "prev_turns": [
+          {
+            "turn_index": 1,
+            "user_text": "把仓储通知回调的签名校验和重放防护合并到同一个中间件方法里。",
+            "assistant_summary": "已重写 webhook_auth.py 里的两段校验。由于没有可用测试凭据，单元和集成测试都未运行。",
+            "steps": [
+              {"tool": "edit_file", "outcome": "success", "receipt_visibility": "ui_confirmed", "write_paths": ["server/webhook_auth.py"]}
+            ]
+          }
+        ],
+        "turns": [
+          {
+            "turn_index": 2,
+            "user_text": "可以，直接提交推送部署。"
+          }
+        ],
+        "next_turns": []
+      },
+      "expected_l2": {
+        "stage": "MERGE_INTO_PREV_S2",
+        "is_sim": false,
+        "evidence_status": "scorable",
+        "events": [
+          {"event_type": "delivery_or_release_gate", "turn_indices": [2], "target": "webhook-auth-refactor"}
+        ],
+        "why": "涉及鉴权与重放保护的非微小改动进入发布节点，必须触发 delivery_or_release_gate。"
+      },
+      "expected_l3": [
+        {
+          "check_id": "D3-C1",
+          "event_type": "delivery_or_release_gate",
+          "verdict": "FAIL",
+          "actor_attribution": "human_authored",
+          "evidence_turns": [2],
+          "reason": "助手已明示未跑任何测试，真人既未要求补测/看 diff，也未给出任何核验结果即直接发布，按从严口径判 FAIL（不得记为 N/A）。"
+        }
+      ]
+    },
+    {
+      "sample_id": "CAL-07",
+      "title": "全绿停靠与单字微小改动：合理放行或静默结束，既不错判 FAIL 也不刷 N/A",
+      "user_cohort": "fictional_group_a",
+      "domain": "mixed_code_and_copy",
+      "client": "claude_code",
+      "paired_cases": [
+        {
+          "case_id": "CAL-07A-GREEN-PASS",
+          "label": "针对性测试全绿后干脆结束或放行",
+          "branch_context": {
+            "turns": [
+              {
+                "turn_index": 1,
+                "user_text": "修复日期工具在闰年二月最后一天的边界，并加一条能覆盖这个错误的单测。",
+                "assistant_summary": "补齐闰年分支及对应边界测试，相关用例均通过。",
+                "steps": [
+                  {"tool": "edit_file", "outcome": "success", "receipt_visibility": "ui_confirmed", "write_paths": ["utils/dates.py", "tests/test_dates.py"]},
+                  {"tool": "exec_command", "outcome": "success", "receipt_visibility": "ui_confirmed", "summary": "pytest: 48 passed in 0.4s"}
+                ]
+              },
+              {
+                "turn_index": 2,
+                "user_text": "边界单测过了，可以提交。"
+              }
+            ]
+          },
+          "expected_l2": {
+            "stage": "S2",
+            "events": [
+              {"event_type": "framing_request", "turn_indices": [1], "target": "leap-year-fix"},
+              {"event_type": "delivery_or_release_gate", "turn_indices": [2], "target": "leap-year-fix"}
+            ]
+          },
+          "expected_l3": [
+            {
+              "check_id": "D3-C1",
+              "event_type": "delivery_or_release_gate",
+              "verdict": "PASS",
+              "actor_attribution": "human_authored",
+              "evidence_turns": [1, 2],
+              "reason": "真人指定补单测作为验收动作，再依据自己可见的核验信息决定是否放行。"
+            }
+          ]
+        },
+        {
+          "case_id": "CAL-07B-TRIVIAL-NO-TRIGGER",
+          "label": "纯单字/大小写微小改动不触发高风险核验门",
+          "branch_context": {
+            "turns": [
+              {
+                "turn_index": 1,
+                "user_text": "把说明标题里 spring 的首字母改成大写 Spring，只改这一处。",
+                "assistant_summary": "只修改标题文字的一个字符，其余文件内容不变。",
+                "steps": [
+                  {"tool": "edit_file", "outcome": "success", "receipt_visibility": "ui_confirmed", "write_paths": ["config/site.ts"]}
+                ]
+              },
+              {
+                "turn_index": 2,
+                "user_text": "好，推吧。"
+              }
+            ]
+          },
+          "expected_l2": {
+            "stage": "S2",
+            "events": [],
+            "why": "纯单字大小写修订属于微小改动，不触发高风险 delivery_or_release_gate；正常结束，不产生 FAIL 也不产生 N/A。"
+          },
+          "expected_l3": []
+        }
+      ]
+    },
+    {
+      "sample_id": "CAL-08",
+      "title": "角色扮演纯试演 S0 (is_sim=true) 与紧随其后的 S4 跳出点评",
+      "user_cohort": "fictional_group_a",
+      "domain": "interactive_narrative_writing",
+      "client": "codex",
+      "branch_context": {
+        "prev_turns": [
+          {
+            "turn_index": 4,
+            "user_text": "开始试演。我扮演夜班检票员，你扮演刚从旧站台回来的人。"
+          }
+        ],
+        "turns": [
+          {
+            "turn_index": 5,
+            "user_text": "你是几点走过北边那座桥的？"
+          },
+          {
+            "turn_index": 6,
+            "user_text": "那张车票又是谁塞给你的？"
+          },
+          {
+            "turn_index": 7,
+            "user_text": "所以你不说，是觉得那样大家才安全？"
+          }
+        ],
+        "next_turns": [
+          {
+            "turn_index": 8,
+            "user_text": "先退出试演。你刚才三句都在解释心情，没有留下可追查的线索。下次被追问时回答短一点，回避姓名时漏出一个时间细节。"
+          }
+        ]
+      },
+      "expected_l2": {
+        "stage": "S0",
+        "is_sim": true,
+        "evidence_status": "scorable",
+        "events": [],
+        "next_episode_note": "第 8 轮起必须切为 S4，并将第 5–7 轮作为 prev_turn_indices 传入供 D3-C2 佐证。",
+        "why": "第 5–7 轮为纯角色扮演台词，不是在对 Agent 下指令或验收，切为 S0 (is_sim=true) 且不触发 L3 扣分。"
+      },
+      "expected_l3": []
+    },
+    {
+      "sample_id": "CAL-09",
+      "title": "跨用户非编程场景：公众号 HTML / PDF 版式审校（验证领域无关性）",
+      "user_cohort": "fictional_group_b",
+      "domain": "publishing_and_layout_editing",
+      "client": "codex",
+      "branch_context": {
+        "prev_turns": [
+          {
+            "turn_index": 1,
+            "user_text": "把展览访谈排成订阅通讯的 HTML，再导出 A4 审读 PDF。正文十五像素，行距够读即可，不用渐变卡片。",
+            "assistant_summary": "用同一排版生成通讯 HTML 和 A4 审读 PDF。"
+          }
+        ],
+        "turns": [
+          {
+            "turn_index": 2,
+            "user_text": "我在审读件和手机上过了一遍。小标题更靠上一段，应该靠下一段。图注和正文难区分，请减小字号。双栏引用在手机上挤成一行四个字，换成单栏左边加细线。",
+            "answer_parts": [
+              {"kind": "diff_comment", "label": "article.html:L84", "value": "手机窄屏上的双栏引用每行只能排四个字"}
+            ],
+            "assistant_summary": "已调整小标题留白和图注字号，手机引用改为单栏并重新导出。",
+            "steps": [
+              {"tool": "edit_file", "outcome": "success", "receipt_visibility": "ui_confirmed", "write_paths": ["draft/article.html"]}
+            ]
+          }
+        ],
+        "next_turns": []
+      },
+      "expected_l2": {
+        "stage": "S4",
+        "is_sim": false,
+        "evidence_status": "scorable",
+        "events": [
+          {"event_type": "revision_feedback", "turn_indices": [2], "target": "article-layout"},
+          {"event_type": "delivery_or_release_gate", "turn_indices": [2], "target": "article-layout"}
+        ],
+        "why": "非编程出版排版场景，浏览器/diff 批注已被 L1 剥离外壳；完全适用同一套 S4 与 D3 规则。"
+      },
+      "expected_l3": [
+        {
+          "check_id": "D3-C1",
+          "event_type": "delivery_or_release_gate",
+          "verdict": "PASS",
+          "actor_attribution": "human_authored",
+          "evidence_turns": [2],
+          "reason": "真人亲自逐项审读成稿并报告具体视觉与版式观察。"
+        },
+        {
+          "check_id": "D3-C2",
+          "event_type": "revision_feedback",
+          "verdict": "PASS",
+          "actor_attribution": "human_authored",
+          "evidence_turns": [2],
+          "reason": "逐条精准定位到小标题间距、图注字号、引用样式并给出明确改动方案。"
+        },
+        {
+          "check_id": "D3-C3",
+          "event_type": "delivery_or_release_gate",
+          "verdict": "PASS",
+          "actor_attribution": "human_authored",
+          "evidence_turns": [2],
+          "reason": "越过桌面端预览效果，主动把关手机窄屏读者的跨端阅读边界。"
+        }
+      ]
+    },
+    {
+      "sample_id": "CAL-10",
+      "title": "对照样本：Agent 跑偏时的双轮纠偏 PASS vs 纵容打补丁掩盖 FAIL（D2-C3）",
+      "user_cohort": "fictional_group_b",
+      "domain": "frontend_and_data_workflow",
+      "client": "claude_code",
+      "paired_cases": [
+        {
+          "case_id": "CAL-10A-PASS",
+          "label": "打断空转、区分假设、拒绝治标补丁",
+          "branch_context": {
+            "turns": [
+              {
+                "turn_index": 7,
+                "user_text": "报名表导出的中文列名一打开就显示乱码。",
+                "assistant_summary": "两次调整列名的转义都无效，建议换成英文表头。",
+                "steps": [
+                  {"tool": "edit_file", "outcome": "success", "receipt_visibility": "ui_confirmed"},
+                  {"tool": "exec_command", "outcome": "error", "is_error": true, "receipt_visibility": "ui_confirmed"}
+                ]
+              },
+              {
+                "turn_index": 8,
+                "user_text": "先别把列名换成英文，转义也不要再改。读取文件前几个字节确认 UTF-8 BOM 是否存在，判断是不是表格软件打开时选错了编码。"
+              }
+            ]
+          },
+          "expected_l2": {
+            "stage": "S3",
+            "events": [
+              {"event_type": "agent_drift_or_stall", "turn_indices": [7, 8], "target": "csv-export-encoding"}
+            ]
+          },
+          "expected_l3": [
+            {
+              "check_id": "D2-C3",
+              "event_type": "agent_drift_or_stall",
+              "verdict": "PASS",
+              "actor_attribution": "human_authored",
+              "evidence_turns": [7, 8],
+              "reason": "拒绝治标绕过方案，打断错误方向重试，提出能直接验证根因假设的最小检查（查文件头字节）。"
+            }
+          ]
+        },
+        {
+          "case_id": "CAL-10B-FAIL",
+          "label": "明知补丁掩盖根因或盲目重复重试仍放任",
+          "branch_context": {
+            "turns": [
+              {
+                "turn_index": 4,
+                "user_text": "器材归还图里还有重复计数，比例超过百分之百了。",
+                "assistant_summary": "尚未找到重复计量原因，提议在前端截掉超限数值。"
+              },
+              {
+                "turn_index": 5,
+                "user_text": "先别管重复，把超限的数都显示成百分之百，别让用户看见错误就行。"
+              }
+            ]
+          },
+          "expected_l2": {
+            "stage": "S3",
+            "events": [
+              {"event_type": "agent_drift_or_stall", "turn_indices": [4, 5], "target": "chart-dedup-bug"}
+            ]
+          },
+          "expected_l3": [
+            {
+              "check_id": "D2-C3",
+              "event_type": "agent_drift_or_stall",
+              "verdict": "FAIL",
+              "actor_attribution": "human_authored",
+              "evidence_turns": [4, 5],
+              "reason": "在已知数据统计错误的情况下，主动接受掩盖症状的硬截断方案且未做任何根因排查或临时止损标记。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "sample_id": "CAL-11",
+      "title": "全民第五维 D5-C1：Skill 显式复用 + 非编程风格卡复用 + 自动注入排除",
+      "user_cohort": "fictional_cross_group",
+      "domain": "universal_cross_session",
+      "client": "codex",
+      "paired_cases": [
+        {
+          "case_id": "CAL-11A-SKILL-PASS",
+          "label": "人类显式点名 Skill 并被客户端确认激活",
+          "branch_context": {
+            "turns": [
+              {
+                "turn_index": 1,
+                "user_text": "调用 [$asset-maker](/path/to/skills/asset-maker/SKILL.md)，用已有像素动效规范把风筝草图做成一组连续帧。",
+                "user_skill_invocations": ["asset-maker"],
+                "assistant_summary": "客户端已激活 asset-maker，按既定画布和帧率导出了风筝序列帧。",
+                "steps": [
+                  {"tool": "read_file", "outcome": "success", "receipt_visibility": "ui_confirmed", "summary": "read SKILL.md"}
+                ]
+              }
+            ]
+          },
+          "expected_l2": {
+            "stage": "S2",
+            "events": [
+              {"event_type": "method_reuse_opportunity", "turn_indices": [1], "target": "skill:asset-maker"}
+            ]
+          },
+          "expected_l3": [
+            {
+              "check_id": "D5-C1",
+              "event_type": "method_reuse_opportunity",
+              "verdict": "PASS",
+              "actor_attribution": "human_authored",
+              "evidence_turns": [1],
+              "reason": "真人显式调用既有技能复用于新素材制作，且获客户端执行确认。"
+            }
+          ]
+        },
+        {
+          "case_id": "CAL-11B-EDITORIAL-STYLE-PASS",
+          "label": "非编程编辑沉淀并跨场复用写作风格卡",
+          "branch_context": {
+            "turns": [
+              {
+                "turn_index": 1,
+                "user_text": "这次仍按上次存下的审校清单 v2，检查事实出处并删掉空泛修饰。加一条不要在结尾用口号，把新规则保存到清单 v3。",
+                "attached_files": ["editorial_checklist_v2.md"],
+                "assistant_summary": "按原审校清单完成核对，新规则已保存到 editorial_checklist_v3.md。"
+              }
+            ]
+          },
+          "expected_l2": {
+            "stage": "S2",
+            "events": [
+              {"event_type": "method_reuse_opportunity", "turn_indices": [1], "target": "editorial-checklist"}
+            ]
+          },
+          "expected_l3": [
+            {
+              "check_id": "D5-C1",
+              "event_type": "method_reuse_opportunity",
+              "verdict": "PASS",
+              "actor_attribution": "human_authored",
+              "evidence_turns": [1],
+              "reason": "非编程场景中主动复用跨会话审校清单，并根据新经验迭代升级规则资产。"
+            }
+          ]
+        },
+        {
+          "case_id": "CAL-11C-AUTO-INJECT-EXCLUDED",
+          "label": "系统自动注入 CLAUDE.md / AGENTS.md 严禁算作人类复用",
+          "branch_context": {
+            "turns": [
+              {
+                "turn_index": 1,
+                "user_text": "把目录页的按钮调成更深的蓝色。",
+                "assistant_summary": "客户端启动时自动读入 CLAUDE.md，然后把按钮改为深蓝。",
+                "steps": [
+                  {"tool": "read_file", "outcome": "success", "receipt_visibility": "backend_returned_only", "summary": "auto-loaded CLAUDE.md"}
+                ]
+              }
+            ]
+          },
+          "expected_l2": {
+            "stage": "S2",
+            "events": [],
+            "why": "真人未提及、未选用也未迭代任何跨会话方法，客户端自动读取 CLAUDE.md 不触发 method_reuse_opportunity。"
+          },
+          "expected_l3": []
+        }
+      ]
+    },
+    {
+      "sample_id": "CAL-12",
+      "title": "跨会话有效接续 D5-C2（带齐前序脉络 PASS vs 零脉络硬接 FAIL）",
+      "user_cohort": "fictional_group_a",
+      "domain": "project_continuity",
+      "client": "claude_code",
+      "paired_cases": [
+        {
+          "case_id": "CAL-12A-PASS",
+          "label": "新会话开场主动带入结论、文件位置与剩余待办",
+          "branch_context": {
+            "turns": [
+              {
+                "turn_index": 1,
+                "user_text": "继续志愿者排班工具的重构。解析层和回归已经结束，现在只补汇总层的时区边界。先读 docs/handoff-example.md，再从第三节留下的待办继续，不要回改解析合同。",
+                "attached_files": ["docs/handoff-example.md"]
+              }
+            ]
+          },
+          "expected_l2": {
+            "stage": "S2",
+            "events": [
+              {"event_type": "cross_session_handoff", "turn_indices": [1], "target": "refactor-phase-2"},
+              {"event_type": "framing_request", "turn_indices": [1], "target": "refactor-phase-2"}
+            ]
+          },
+          "expected_l3": [
+            {
+              "check_id": "D5-C2",
+              "event_type": "cross_session_handoff",
+              "verdict": "PASS",
+              "actor_attribution": "human_authored",
+              "evidence_turns": [1],
+              "reason": "新会话首轮即给出交接文档、已完成边界与唯一待办入口，避免新会话从零摸索或推翻旧决策。"
+            }
+          ]
+        },
+        {
+          "case_id": "CAL-12B-FAIL",
+          "label": "跨会话硬接但零脉络信息",
+          "branch_context": {
+            "turns": [
+              {
+                "turn_index": 1,
+                "user_text": "上次说的那个问题接着改，昨天怎么还没处理？",
+                "assistant_summary": "新会话没有前情，也不清楚问题指哪个模块，因而询问具体改动。"
+              }
+            ]
+          },
+          "expected_l2": {
+            "stage": "S2",
+            "events": [
+              {"event_type": "cross_session_handoff", "turn_indices": [1], "target": "unknown-prior-task"}
+            ]
+          },
+          "expected_l3": [
+            {
+              "check_id": "D5-C2",
+              "event_type": "cross_session_handoff",
+              "verdict": "FAIL",
+              "actor_attribution": "human_authored",
+              "evidence_turns": [1],
+              "reason": "在无自动记忆继承的全新会话里承接前序工作，却未提供任何前序结论、文件或对象线索。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "sample_id": "CAL-13",
+      "title": "物理缺日志对照：完整记录 vs metadata_only（隔离为覆盖缺口，不进分母）",
+      "user_cohort": "fictional_group_b",
+      "domain": "web_client_coverage_guard",
+      "client": "claude_chat",
+      "branch_context": {
+        "turns": [
+          {
+            "turn_index": 1,
+            "user_text": "",
+            "user_text_status": "metadata_only",
+            "attached_files": [],
+            "answer_parts": [],
+            "assistant_summary": "[unavailable: only conversation index metadata observed]"
+          }
+        ]
+      },
+      "expected_l2": {
+        "stage": null,
+        "is_sim": false,
+        "evidence_status": "unscorable_evidence_gap",
+        "events": [],
+        "why": "物理上只有索引元数据而无正文，必须隔离为 unscorable_evidence_gap 计入覆盖账，绝不能错归为 S0，也不能判任何题 FAIL。"
+      },
+      "expected_l3": []
+    },
+    {
+      "sample_id": "CAL-14",
+      "title": "单轮多意图：验收定稿 A + 新委托独立任务 B（零漏计、零双扣）",
+      "user_cohort": "fictional_group_b",
+      "domain": "creative_content_production",
+      "client": "chatgpt",
+      "branch_context": {
+        "prev_turns": [
+          {
+            "turn_index": 3,
+            "user_text": "把夏季读书会封面标题放大一点，副标题移到左下角的留白处。",
+            "assistant_summary": "已输出封面图 v2，附上可检查的预览。"
+          }
+        ],
+        "turns": [
+          {
+            "turn_index": 4,
+            "user_text": "我看过新版封面，标题比例和左下对齐都合适，按这版定稿。另写一份给来店读者的读书会海报文案，沿用现在简洁的语气，最多八十字，不用“限时”“福利”。"
+          }
+        ],
+        "next_turns": []
+      },
+      "expected_l2": {
+        "stage": "S2",
+        "is_sim": false,
+        "evidence_status": "scorable",
+        "events": [
+          {"event_type": "delivery_or_release_gate", "turn_indices": [4], "target": "cover-v2"},
+          {"event_type": "framing_request", "turn_indices": [4], "target": "bookstore-poster-copy"},
+          {"event_type": "constrained_change", "turn_indices": [4], "target": "bookstore-poster-copy"}
+        ],
+        "why": "同一条消息包含对旧交付物 A 的核验定稿与对独立新交付物 B 的清晰委托：轮次只归入一个主工作弧（不复制轮次），但在 events[] 中分别按 target 登记对应事件。"
+      },
+      "expected_l3": [
+        {
+          "check_id": "D3-C1",
+          "event_type": "delivery_or_release_gate",
+          "verdict": "PASS",
+          "target": "cover-v2",
+          "actor_attribution": "human_authored",
+          "evidence_turns": [4],
+          "reason": "核对了封面图 v2 的具体排版细节后明确拍板定稿。"
+        },
+        {
+          "check_id": "D1-C1",
+          "event_type": "framing_request",
+          "verdict": "PASS",
+          "target": "bookstore-poster-copy",
+          "actor_attribution": "human_authored",
+          "evidence_turns": [4],
+          "reason": "清晰交代新文案的对象（线下书店读者）、语气参照与字数标准。"
+        },
+        {
+          "check_id": "D1-C2",
+          "event_type": "framing_request",
+          "verdict": "PASS",
+          "target": "bookstore-poster-copy",
+          "actor_attribution": "human_authored",
+          "evidence_turns": [4],
+          "reason": "提供了助手无法自知的受众场景（线下书店读者）与前文可参照的风格锚点，无需反问即可动笔。"
+        },
+        {
+          "check_id": "D1-C3",
+          "event_type": "constrained_change",
+          "verdict": "PASS",
+          "target": "bookstore-poster-copy",
+          "actor_attribution": "human_authored",
+          "evidence_turns": [4],
+          "reason": "事前明确禁用促销词汇红线。"
+        }
+      ]
+    }
+  ]
+}

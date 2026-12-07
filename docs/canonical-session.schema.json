@@ -1,0 +1,161 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "else human bench · CanonicalSession v2",
+  "type": "object",
+  "required": ["schema_version", "context_path", "client", "session_id", "workspace_path", "workspace_id", "started_at", "ended_at", "dedup_status", "is_system_noise", "noise_reason", "turns", "human_turn_count", "tool_active_turn_count", "total_steps", "error_steps", "has_substantive_execution"],
+  "properties": {
+    "schema_version": {"const": 2},
+    "context_path": {"type": "array", "items": {"type": "object", "required": ["event_id", "view_id"], "properties": {"event_id": {"type": "string"}, "view_id": {"type": "string"}}}},
+    "context_only_turns": {"type": "array", "description": "Non-counting ancestors required to reconstruct native branch history."},
+    "window_partial_native_runs": {"type": "array", "items": {"type": ["string","integer"]}, "description": "Run IDs whose complete input denominator or execution membership cannot be placed in this window."},
+    "dedup_partial_native_runs": {"type": "array", "items": {"type": ["string","integer"]}, "description": "Runs whose retained independent inputs share their native run with removed history."},
+    "run_step_requires_native_id": {"type": "boolean", "description": "When true a call requires its own attested run edge before it can contribute to run-level counts."},
+    "source_paths": {"$ref": "#/$defs/paths"},
+    "unassigned_steps": {"type": "array", "items": {"$ref": "#/$defs/step"}},
+    "unassigned_messages": {"type": "array", "items": {"type": "object"}},
+    "control_events": {"type": "array", "description": "Observed UI or execution controls, outside the human turn count.", "items": {"type": "object"}},
+    "claude_project_context": {
+      "type": "object",
+      "description": "Claude native export association evidence; no project identifier or instruction text is retained.",
+      "required": ["membership", "instructions"],
+      "properties": {
+        "membership": {"enum": ["confirmed", "none", "unknown", "conflicting"]},
+        "instructions": {"enum": ["not_observed", "present_without_decision_time"]}
+      },
+      "additionalProperties": false
+    },
+    "client": {"type": "string", "minLength": 1},
+    "session_id": {"type": "string", "minLength": 1},
+    "workspace_path": {"type": "string"},
+    "source_home": {"type": "string", "description": "Original logical home on the source machine for resolving private path evidence. Absent on older snapshots."},
+    "workspace_id": {"type": ["string", "null"]},
+    "started_at": {"$ref": "#/$defs/time"},
+    "ended_at": {"$ref": "#/$defs/time"},
+    "dedup_status": {"const": "kept"},
+    "is_system_noise": {"const": false},
+    "noise_reason": {"type": ["string", "null"]},
+    "human_turn_count": {"type": "integer", "minimum": 1},
+    "tool_active_turn_count": {"$ref": "#/$defs/count"},
+    "total_steps": {"$ref": "#/$defs/count"},
+    "error_steps": {"$ref": "#/$defs/count"},
+    "has_substantive_execution": {"type": "boolean"},
+    "usage_events": {"$ref": "#/$defs/usageEvents", "description": "Optional components of an observed session-level usage roll-up."},
+    "unallocated_usage_events": {"$ref": "#/$defs/usageEvents", "description": "Optional components of observed session usage that could not be allocated to a turn."},
+    "turns": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/turn"}}
+  },
+  "$defs": {
+    "time": {"type": "string", "format": "date-time"},
+    "count": {"type": "integer", "minimum": 0},
+    "payloadRef": {"type": "object", "required": ["sha256", "bytes"], "properties": {"sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}, "bytes": {"type": "integer", "minimum": 0}}},
+    "interval": {"type": "object", "required": ["started_at", "ended_at"], "properties": {"started_at": {"$ref": "#/$defs/time"}, "ended_at": {"$ref": "#/$defs/time"}}},
+    "paths": {"type": "array", "items": {"type": "string"}},
+    "tokenCount": {"type": ["integer", "null"], "minimum": 0},
+    "usage": {
+      "type": "object",
+      "required": ["input_tokens", "cache_read_tokens", "cache_write_tokens", "output_tokens", "total_tokens", "is_exact_split", "is_observed"],
+      "properties": {
+        "input_tokens": {"$ref": "#/$defs/tokenCount"},
+        "cache_read_tokens": {"$ref": "#/$defs/tokenCount"},
+        "cache_write_tokens": {"$ref": "#/$defs/tokenCount"},
+        "output_tokens": {"$ref": "#/$defs/tokenCount"},
+        "total_tokens": {"$ref": "#/$defs/tokenCount"},
+        "is_exact_split": {"type": "boolean"},
+        "is_observed": {"type": "boolean"}
+      }
+    },
+    "usageEvents": {
+      "type": "array",
+      "description": "Evidence for the enclosing native usage count. Components are included in that count; do not add them again.",
+      "items": {"$ref": "#/$defs/usageEvent"}
+    },
+    "usageEvent": {
+      "allOf": [
+        {"$ref": "#/$defs/usage"},
+        {
+          "type": "object",
+          "properties": {
+            "model_name": {"type": ["string", "null"], "description": "Model attributable to this measured usage. It may differ from the turn display model."},
+            "source_model_alias": {"type": ["string", "null"]},
+            "provider": {"type": ["string", "null"]},
+            "model_provider": {"type": ["string", "null"]},
+            "timestamp": {"type": ["string", "null"], "format": "date-time", "description": "Time of the native usage observation."},
+            "request_not_before": {"type": ["string", "null"], "format": "date-time", "description": "Observed lower bound on request start; together with the usage timestamp can establish a tariff window."},
+            "request_timestamp": {"type": ["string", "null"], "format": "date-time", "description": "Observed request time for time-based pricing when available."},
+            "is_single_request": {"type": "boolean", "description": "True only for a single known request; an aggregate cannot determine its individual context tiers."},
+            "thinking_effort": {"type": ["string", "null"]},
+            "cache_write_5m_tokens": {"$ref": "#/$defs/tokenCount"},
+            "cache_write_1h_tokens": {"$ref": "#/$defs/tokenCount"}
+          }
+        }
+      ]
+    },
+    "turn": {
+      "type": "object",
+      "required": ["event_id", "source_locator", "tool_history_status", "user_text_status", "assistant_text_status", "turn_index", "timestamp", "user_text", "image_count", "attached_files", "assistant_text", "model_name", "duration_sec", "steps", "usage"],
+      "properties": {
+        "event_id": {"type": "string", "description": "Stable counting identity; branch paths reference this event."},
+        "native_turn_id": {"type": ["string","integer","null"], "description": "Client-native run identifier, scoped to its session. Several human submissions may share a run."},
+        "run_boundary": {"type": "object", "description": "Native run key or a verified, source-specific execution lifecycle, with its evidence basis."},
+        "run_boundary_conflict": {"type": "boolean"},
+        "autonomy_boundary_status": {"type": "string", "description": "Positive evidence about the visibility of decision gates, separate from tool-history coverage."},
+        "human_gates": {"type": "array", "items": {"type": "object"}, "description": "Native decision requests, responses, actors, and evidence locators when observed."},
+        "model_intervals": {"type": "array", "items": {"$ref":"#/$defs/interval"}, "description": "Evidence-backed model request intervals; generic agent lifecycle stages are recorded separately."},
+        "source_locator": {"type": "object"},
+        "parent_message_id": {"type": ["string","null"]},
+        "context_before_messages": {"type": "array", "items": {"type": "object"}, "description": "Source-linked prior assistant context with no new human counting owner."},
+        "context_before_anchor": {"type": "object", "description": "Earlier native anchor or the verified reason the source path stops."},
+        "completed_at": {"type": ["string","null"], "format": "date-time"},
+        "submitted_at": {"type": ["string","null"], "format": "date-time"},
+        "completion_evidence": {"type": "string"},
+        "execution_intervals": {"type": "array", "items": {"$ref": "#/$defs/interval"}},
+        "pause_intervals": {"type": "array", "items": {"$ref": "#/$defs/interval"}},
+        "possible_text_sources": {"type": "array", "description": "Matching earlier suggestions. A match alone does not establish selection or authorship.", "items": {"type": "object"}},
+        "delegated_executions": {"type": "array", "items": {"type": "object"}},
+        "tool_history_status": {"enum": ["complete", "partial", "unknown"]},
+        "run_tool_history_status": {"enum": ["complete", "partial", "unknown"], "description": "Coverage of the native run as a whole, independent of attribution to one human submission."},
+        "user_text_status": {"type": "string"},
+        "assistant_text_status": {"type": "string"},
+        "messages": {"type": "array", "items": {"type": "object"}},
+        "answer_parts": {"type": "array", "items": {"type": "object"}},
+        "alternate_views": {"type": "object"},
+        "turn_index": {"type": "integer", "minimum": 1},
+        "timestamp": {"$ref": "#/$defs/time"},
+        "user_text": {"type": "string"},
+        "image_count": {"$ref": "#/$defs/count"},
+        "attached_files": {"$ref": "#/$defs/paths"},
+        "assistant_text": {"type": "string"},
+        "model_name": {"type": ["string", "null"]},
+        "duration_sec": {"type": ["number", "null"], "minimum": 0},
+        "steps": {"type": "array", "items": {"$ref": "#/$defs/step"}},
+        "usage": {"$ref": "#/$defs/usage"},
+        "usage_events": {"$ref": "#/$defs/usageEvents"}
+      }
+    },
+    "step": {
+      "type": "object",
+      "required": ["tool_name", "category", "timestamp", "target_paths", "read_paths", "write_paths", "invoked_paths", "is_write", "is_error", "outcome", "skill_invoked"],
+      "properties": {
+        "arguments_ref": {"$ref": "#/$defs/payloadRef"},
+        "native_turn_id": {"type": ["string","integer","null"], "description": "Observed native run for this call, including calls outside any unique human turn."},
+        "run_boundary": {"type": "object", "description": "Observed source and run ID used to associate a tool call with a run."},
+        "native_run_source_session_id": {"type": "string"},
+        "run_boundary_conflict": {"type": "boolean"},
+        "result_ref": {"$ref": "#/$defs/payloadRef"},
+        "result_visible_at": {"type": ["string", "null"], "format": "date-time"},
+        "material_objects": {"type": "array", "items": {"type": "object"}},
+        "ended_at": {"type": ["string","null"], "format":"date-time"},
+        "tool_name": {"type": "string"},
+        "category": {"type": "string"},
+        "timestamp": {"type": ["string", "null"], "format": "date-time", "description": "Null when a recorded call has no trustworthy timestamp."},
+        "target_paths": {"$ref": "#/$defs/paths"},
+        "read_paths": {"$ref": "#/$defs/paths"},
+        "write_paths": {"$ref": "#/$defs/paths"},
+        "invoked_paths": {"$ref": "#/$defs/paths"},
+        "is_write": {"type": "boolean"},
+        "is_error": {"type": "boolean"},
+        "outcome": {"enum": ["unknown", "error", "success"]},
+        "skill_invoked": {"type": ["string", "null"]}
+      }
+    }
+  }
+}
