@@ -19,6 +19,8 @@ Measure how you collaborate with AI agents from your existing local session hist
 
 Bench 在本机只读原始日志，并在写入快照前遮蔽可识别的凭据。经你同意，已登录的 AI 宿主会处理复检后的对话片段来完成语义评测。你可以仅在本地保留结果。选择领取官方海报时，项目方只接收经过审计的匿名汇总统计，统计包不含聊天原文或摘录。保留本地回执即可匿名撤回。
 
+普通用户通常只需几分钟，400+ 会话的重度用户约需 30–40 分钟，全程使用当前已登录的宿主订阅，不额外调用付费 API Key。当前 macOS 已完成端到端实测验证，Windows 及更多客户端持续完善中，欢迎提 Issue 反馈。
+
 [官方网站](https://elsewhere.news/bench) · [回传与撤回说明](docs/RESEARCH_SUBMISSION.md)
 
 ## 项目说明
