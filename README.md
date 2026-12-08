@@ -14,7 +14,7 @@ Measure how you collaborate with AI agents from your existing local session hist
 把这句话发给 Claude Code、Codex、Cursor 或 Antigravity。
 
 ```text
-帮我按 https://github.com/PitayaK/else-human-bench 跑一下 else human bench
+帮我按 https://github.com/elsewhere-news/else-human-bench 跑一下 else human bench
 ```
 
 Bench 在本机只读原始日志，并在写入快照前遮蔽可识别的凭据。经你同意，已登录的 AI 宿主会处理复检后的对话片段来完成语义评测。你可以仅在本地保留结果。选择领取官方海报时，项目方只接收经过审计的匿名汇总统计，统计包不含聊天原文或摘录。保留本地回执即可匿名撤回。
