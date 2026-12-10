@@ -33,22 +33,25 @@ def scored_rows(check_ids, verdict="STRONG"):
 
 class EpisodeSamplingTests(unittest.TestCase):
     def test_session_boundary_and_census(self):
-        population = [_make_session("test", str(i)) for i in range(1001)]
-        for size, expected in [(999, 999), (1000, 1000), (1001, 1000)]:
+        population = [_make_session("test", str(i)) for i in range(101)]
+        for size, expected in [(99, 99), (100, 100), (101, 100)]:
             plan = plan_semantic_sample(population[:size])
             self.assertEqual(len(plan.selected_sessions), expected)
             self.assertNotIn("estimated_ci95_pp", plan.metadata)
             self.assertAlmostEqual(sum(plan.session_weights.values()), size)
-        self.assertEqual(len(plan_semantic_sample(population, force_full=True).selected_sessions), 1001)
+        self.assertEqual(len(plan_semantic_sample(population, force_full=True).selected_sessions), len(population))
 
-    def test_episode_boundary_and_full(self):
+    def test_default_episode_census_and_explicit_cap(self):
         pairs = arc_population([["revision_feedback"]] * 501 + [[]] * 4)
-        self.assertEqual(len(plan_episode_sample(pairs[:500]).selected_ids), 500)
         plan = plan_episode_sample(pairs)
         self.assertEqual((len(plan.selected_ids), plan.metadata["eligible_episodes"], plan.metadata["total_episodes"]),
-                         (500, 501, 505))
-        self.assertAlmostEqual(sum(plan.episode_weights.values()), 501)
-        self.assertEqual(len(plan_episode_sample(pairs, force_full=True).selected_ids), 501)
+                         (501, 501, 505))
+        self.assertEqual(set(plan.episode_weights.values()), {1.0})
+        capped = plan_episode_sample(pairs, max_episodes=500)
+        self.assertEqual(len(capped.selected_ids), 500)
+        self.assertAlmostEqual(sum(capped.episode_weights.values()), 501)
+        full = plan_episode_sample(pairs, max_episodes=500, force_full=True)
+        self.assertEqual(full.episode_weights, plan.episode_weights)
 
     def test_rare_dimensions_multidimension_and_actual_joint_weights(self):
         pairs = arc_population([["revision_feedback"]] * 600 + [["agent_drift_or_stall"]] * 8

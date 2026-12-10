@@ -50,7 +50,7 @@ def select_stratified_sessions(
     *,
     seed: int = 20261127,
 ) -> list[dict]:
-    """Deterministically sample `target_n` scorable sessions stratified by (client, month, depth)."""
+    """Deterministically sample `target_n` scorable sessions stratified by month and depth."""
     return plan_semantic_sample(sessions, max_sessions=target_n, salt=str(seed)).selected_sessions
 
 

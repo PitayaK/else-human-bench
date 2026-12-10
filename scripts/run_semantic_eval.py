@@ -56,9 +56,12 @@ def main(argv: list[str] | None = None) -> int:
         "--max-sessions",
         type=int,
         default=DEFAULT_MAX_SESSIONS,
-        help=f"Max scorable sessions for L2 via deterministic 3-way stratified sampling (default: {DEFAULT_MAX_SESSIONS}; L1/M always 100%% full)",
+        help=f"Max scorable L2 sessions, stratified by month and depth (default: {DEFAULT_MAX_SESSIONS}; L1/M always 100%% full)",
     )
-    parser.add_argument("--max-episodes", type=int, default=DEFAULT_MAX_EPISODES, help="L3 eligible episode limit (default: 500)")
+    parser.add_argument(
+        "--max-episodes", type=int, default=DEFAULT_MAX_EPISODES,
+        help="Limit eligible L3 episodes (default: all eligible episodes from L2)",
+    )
     parser.add_argument(
         "--full",
         action="store_true",
@@ -67,7 +70,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--sample-stratified",
         type=int,
-        help="Explicitly sample N scorable sessions stratified by client x month x depth (overrides --max-sessions)",
+        help="Explicitly sample N scorable sessions stratified by month and depth (overrides --max-sessions)",
     )
     parser.add_argument("--seed", type=int, default=20261127, help="Reproducible seed for both stratified draws")
     parser.add_argument("--workers", type=int, default=12, help="Max adaptive concurrent workers (default: 12)")
@@ -87,7 +90,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-install-id", action="store_true", help="Omit the anonymous installation deduplication hash")
     args = parser.parse_args(argv)
 
-    if args.max_sessions < 1 or args.max_episodes < 1 or (args.sample_stratified is not None and args.sample_stratified < 1):
+    if (
+        args.max_sessions < 1
+        or (args.max_episodes is not None and args.max_episodes < 1)
+        or (args.sample_stratified is not None and args.sample_stratified < 1)
+    ):
         parser.error("sampling limits must be positive")
     if args.full and args.sample_stratified is not None:
         parser.error("--full cannot be combined with --sample-stratified")

@@ -31,7 +31,7 @@ Bench 在本机只读原始日志，并在写入快照前遮蔽可识别的凭�
 
 ## 完整个人评测
 
-通过仓库提供的 [else-human-bench Skill](skills/else-human-bench/SKILL.md) 或 CLI 运行。预检优先推荐已登录的本地订阅 CLI。没有可用 CLI 时，Skill 使用 GUI 宿主的原生子 Agent。程序只读原始日志。新快照在本机写入前会自动遮蔽规则能识别的凭据，语义判分将经过出站复检的片段交给当前宿主订阅处理。评测开始前，用户选择「参与匿名调研并领取官方海报」或「仅本地评测、不回传」。L1/M 全量。L2 在 1,000 场以内全切，L3 从完整切分结果中默认最多抽评 500 个有候选的工作弧。使用 `--max-episodes` 配置 L3 上限，`--full` 同时取消两层限额。[分层、计分与覆盖口径](docs/00_PROJECT_DESIGN.md)
+通过仓库提供的 [else-human-bench Skill](skills/else-human-bench/SKILL.md) 或 CLI 运行。预检优先推荐已登录的本地订阅 CLI。没有可用 CLI 时，Skill 使用 GUI 宿主的原生子 Agent。程序只读原始日志。新快照在本机写入前会自动遮蔽规则能识别的凭据，语义判分将经过出站复检的片段交给当前宿主订阅处理。评测开始前，用户选择「参与匿名调研并领取官方海报」或「仅本地评测、不回传」。L1/M 全量。L2 默认最多切分 100 场可读会话，超出时按月份和会话深度（1–2、3–6、7–20、21+ 轮）分层抽样。L3 默认判分本轮完成 L2 后有候选题的全部工作弧。使用 `--max-episodes` 设置 L3 上限，`--full` 取消两层限额。[分层、计分与覆盖口径](docs/00_PROJECT_DESIGN.md)
 
 ## 明文凭据怎样处理
 
@@ -146,7 +146,7 @@ metrics/model_prices.py    每个模型的费率匹配与金额小计
 config/native-prices/          按厂商保存的标准 API 历史费率、生效区间和出处
 config/submission.json         匿名回传接收端配置（须先授权分享）
 metrics/native_refresh.py      当前原厂价格核验和历史观测缓存
-semantic/                      v3.0 全量或分层切分最多 1,000 场会话、默认分层抽评最多 500 个工作弧、三档判分、20 题纯虚构探针、模型路由、宿主 Subagent 桥接与隐私审计脱敏包
+semantic/                      v3.0 默认最多切分 100 场会话、判分本轮全部可评工作弧、三档判分、20 题纯虚构探针、模型路由、宿主 Subagent 桥接与隐私审计脱敏包
 scripts/                       语义评估、宿主 Subagent 桥接、通用 HTML/PDF 报告与匿名回传脚本
 skills/else-human-bench/       面向 GUI Agent（Antigravity / Claude Code / Codex App / Cursor）的单交互门 Skill
 tests/                         人工构造的协议样本、边界、路由探针、隐私审计与端到端测试
