@@ -1174,6 +1174,14 @@ def build_research_submission(
         weight_sq_sum = check.get("weight_sq_sum", None if weighted else sum(counts[tier] for tier in ("strong", "basic", "fail")))
         checks[check_id] = {**counts, **masses, "weight_sq_sum": weight_sq_sum}
 
+    bench_versions = {
+        **_pick(raw, "l1_revision", "metrics_revision"),
+        **_pick(score_report, "l2_spec_version", "l3_rubric_version", "scoring_version"),
+    }
+    sampling_design_version = (score_report.get("sampling") or {}).get("sampling_design_version")
+    if sampling_design_version is not None:
+        bench_versions["sampling_design_version"] = sampling_design_version
+
     behavior = _compute_attribution_and_event_counts(l2_sessions, l3_sessions)
     payload = {
         "submission_meta": {
@@ -1181,10 +1189,7 @@ def build_research_submission(
             "submission_id": submission_id or str(uuid.uuid4()),
             "install_dedup_hash": install_dedup_hash,
             "os_family": _os_family(),
-            "bench_versions": {
-                **_pick(raw, "l1_revision", "metrics_revision"),
-                **_pick(score_report, "l2_spec_version", "l3_rubric_version", "scoring_version"),
-            },
+            "bench_versions": bench_versions,
             "observation_window": _research_observation_window(raw),
         },
         "judge_calibration": _research_calibration(score_report, l2_sessions, l3_sessions, execution_mode, host_harness),
