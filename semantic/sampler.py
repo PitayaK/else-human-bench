@@ -10,6 +10,7 @@ from .context_builder import _is_metadata_only_turn
 from .candidates import build_candidate_checks
 from .schemas import CHECKS, DIMENSIONS
 
+SAMPLING_DESIGN_VERSION = 2
 DEFAULT_MAX_SESSIONS = 100
 DEFAULT_MAX_EPISODES: int | None = None
 SHALLOW_FLOOD_RATIO = 0.65
@@ -171,6 +172,7 @@ def plan_semantic_sample(sessions, *, max_sessions=DEFAULT_MAX_SESSIONS, salt="d
         strata.extend(dict(row, block=block) for row in design)
     selected.sort(key=lambda s: (str(s.get("started_at") or ""), _session_id(s)))
     return SamplingPlan(selected, weights, {
+        "sampling_design_version": SAMPLING_DESIGN_VERSION,
         "policy": "full_scorable" if cap == total else "stratified_sessions",
         "salt": str(salt), "total_input_sessions": len(sessions), "total_scorable_sessions": total,
         "max_sessions": None if force_full else max_sessions, "sampled_sessions": len(selected),

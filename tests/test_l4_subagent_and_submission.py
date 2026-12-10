@@ -371,8 +371,11 @@ class SubagentBridgeEndToEndTests(unittest.TestCase):
             self.assertEqual(report["composite"]["graduation_status"], "execution_degraded_unscored")
             self.assertIsNone(report["composite"]["final_score_pct"])
             self.assertFalse(report["sampling"]["filtered_run"])
+            self.assertEqual(report["sampling"]["sampling_design_version"], 2)
             package = json.loads((out / "anonymous_submission.json").read_text())
             exported_coverage = package["capability_profile"]["coverage"]
+            self.assertNotIn("sampling_design_version", package["submission_meta"]["bench_versions"])
+            self.assertNotIn("sampling_design_version", exported_coverage["sampling"])
             self.assertEqual(exported_coverage["execution"], coverage)
             self.assertEqual(exported_coverage["execution_status"], "partial")
             self.assertNotIn("slices", package)

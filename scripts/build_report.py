@@ -20,7 +20,12 @@ if str(ROOT) not in sys.path:
 from pipeline.cli_diagnostics import RedactingArgumentParser, run_cli
 from pipeline.redaction import redact_data, redact_text
 from semantic.submission import load_bound_snapshot
-from semantic.scoring import dimension_status_description, graduation_description, sampling_description
+from semantic.scoring import (
+    dimension_status_description,
+    graduation_description,
+    sampling_description,
+    sampling_design_label,
+)
 
 CLIENT_LABELS = {
     "codex": "Codex",
@@ -1144,7 +1149,7 @@ def render_html(data: dict, *, title: str = "2026 年度 AI 协作能力报告")
     <div class="eyebrow">else human bench · Personal AI Collaboration Profile (V1)</div>
     <h1>{html.escape(title)}</h1>
     <p class="subtitle">
-      {hero_subtitle_html}
+      {sampling_design_label(rep)}。{hero_subtitle_html}
     </p>
     <div class="hero-score-row">
       <div class="big-score-box">

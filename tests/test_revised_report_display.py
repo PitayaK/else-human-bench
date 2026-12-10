@@ -1,10 +1,23 @@
 import unittest
 
 from scripts.build_report import render_html
-from semantic.scoring import aggregate_scores
+from semantic.scoring import aggregate_scores, render_profile_markdown
 
 
 class RevisedReportDisplayTests(unittest.TestCase):
+    def test_sampling_version_is_shown_only_when_recorded(self):
+        cases = [
+            (None, "抽样口径未记录"),
+            ({"max_sessions": 100, "stratification": ["month", "depth_bucket"]}, "抽样口径未记录"),
+            ({"sampling_design_version": 2}, "抽样口径 v2"),
+        ]
+        for sampling, label in cases:
+            with self.subTest(sampling=sampling):
+                report = aggregate_scores([], [], sampling_meta=sampling)
+                page = render_html({"report": report, "card": {}, "clients": [], "months": [], "cond_deleg": {}})
+                self.assertIn(label, page)
+                self.assertIn(label, render_profile_markdown(report))
+
     def test_missing_raw_score_is_distinct_from_observed_zero(self):
         episodes = [
             {"ep_uid": f"d4-{index}", "checks": [{"check_id": "D4-C1", "verdict": "STRONG"}]}
