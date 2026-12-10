@@ -427,6 +427,12 @@ def sampling_description(report):
     return " ".join(lines)
 
 
+def sampling_design_label(report: dict[str, Any]) -> str:
+    sampling = report.get("sampling")
+    version = sampling.get("sampling_design_version") if isinstance(sampling, dict) else None
+    return f"抽样口径 v{version}" if type(version) is int and version > 0 else "抽样口径未记录"
+
+
 def render_profile_markdown(report: dict[str, Any]) -> str:
     """Render the observed dimension scores and the applicable graduation status."""
     report = redact_data(report)
@@ -439,7 +445,7 @@ def render_profile_markdown(report: dict[str, Any]) -> str:
     lines = [
         "# else human bench · 个人五维 AI 协作体检表（V1 · 三档制）",
         "",
-        f"- **评估口径**：L2 v{report['l2_spec_version']} / L3 v{report['l3_rubric_version']} / 计分 v{report['scoring_version']}（`高阶=1.0 / 及格=0.5 / 失败=0.0`，纯模型行为隔离不进分母）",
+        f"- **评估口径**：L2 v{report['l2_spec_version']} / L3 v{report['l3_rubric_version']} / 计分 v{report['scoring_version']} / {sampling_design_label(report)}（`高阶=1.0 / 及格=0.5 / 失败=0.0`，纯模型行为隔离不进分母）",
         f"- **评判模型**：`{report['judge_model']}`{cal_suffix}",
         f"- **覆盖范围**：{cov['sessions_evaluated']} 场会话，{cov['total_turns']} 轮（可读 {cov['scorable_turns']} 轮，物理缺日志隔离 {cov['unscorable_evidence_gap_turns']} 轮，有效考题 `N = {comp['total_valid_checks']}`，隔离纯模型代考 `{cov['excluded_model_only_checks']}` 题）",
     ]

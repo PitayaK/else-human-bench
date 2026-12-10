@@ -115,6 +115,7 @@ class TwoStageCLIContract(unittest.TestCase):
         self.assertEqual(small["performance"]["l2_work_units"], 2)
         self.assertEqual(len(few), 1)
         self.assertFalse(small["sampling"]["filtered_run"])
+        self.assertEqual(small["sampling"]["sampling_design_version"], 2)
         _, full, all_arcs = self.evaluate("full", 4, "--max-sessions", "2", "--max-episodes", "1", "--full")
         self.assertEqual(full["performance"]["l2_work_units"], 4)
         self.assertEqual(len(all_arcs), 48)
