@@ -1,4 +1,4 @@
-"""Unit tests for deterministic 3-way stratified sampling (two stages), water-flooding HT weighting, and privacy."""
+"""Tests for deterministic stratified sampling, water-flooding HT weighting, and privacy."""
 from __future__ import annotations
 
 import json
@@ -100,11 +100,11 @@ def _make_l2_l3_pair(client: str, sid: str, verdict: str) -> tuple[dict, dict]:
 
 
 class TestSamplerAndWeighting(unittest.TestCase):
-    def test_default_cap_is_1000_and_small_user_runs_full(self) -> None:
-        self.assertEqual(DEFAULT_MAX_SESSIONS, 1000)
-        sessions = [_make_session("codex", f"s{i:03d}", turns=(i % 25) + 1) for i in range(120)]
+    def test_default_cap_is_100_and_small_user_runs_full(self) -> None:
+        self.assertEqual(DEFAULT_MAX_SESSIONS, 100)
+        sessions = [_make_session("codex", f"s{i:03d}", turns=(i % 25) + 1) for i in range(80)]
         plan = plan_semantic_sample(sessions)
-        self.assertEqual(len(plan.selected_sessions), 120)
+        self.assertEqual(len(plan.selected_sessions), len(sessions))
         self.assertEqual(plan.metadata["policy"], "full_scorable")
         self.assertNotIn("estimated_ci95_pp", plan.metadata)
         self.assertFalse(plan.metadata["weighted"])
@@ -131,49 +131,51 @@ class TestSamplerAndWeighting(unittest.TestCase):
         self.assertGreater(stats["gap_ratio"], 0.30)
         self.assertEqual(stats["gap_ratio"], 3001 / 10003)
 
-    def test_three_way_stratification_proportional_and_deterministic(self) -> None:
+    def test_month_and_depth_stratification_proportional_and_deterministic(self) -> None:
         sessions = []
         clients = ["codex", "claude_code", "claude_chat"]
         months = ["2026-03", "2026-06", "2026-09", "2026-11"]
         depths = [1, 4, 12, 28]
-        idx = 0
         for c in clients:
+            idx = 0  # Native session IDs can repeat across clients.
             for m in months:
                 for d in depths:
                     for _ in range(10):  # 3 * 4 * 4 * 10 = 480 scorable sessions
                         sessions.append(_make_session(c, f"s{idx:04d}", turns=d, month=m))
                         idx += 1
 
-        plan_a = plan_semantic_sample(sessions, max_sessions=200)
-        plan_b = plan_semantic_sample(list(reversed(sessions)), max_sessions=200)
+        plan_a = plan_semantic_sample(sessions)
+        plan_b = plan_semantic_sample(list(reversed(sessions)))
 
-        self.assertEqual(len(plan_a.selected_sessions), 200)
+        self.assertEqual(len(plan_a.selected_sessions), 100)
         self.assertEqual(plan_a.metadata["policy"], "stratified_sessions")
+        self.assertEqual(plan_a.metadata["stratification"], ["month", "depth_bucket"])
         self.assertTrue(plan_a.metadata["weighted"])
-        # Order-independent deterministic selection via sha256!
-        ids_a = [s["session_id"] for s in plan_a.selected_sessions]
-        ids_b = [s["session_id"] for s in plan_b.selected_sessions]
-        self.assertEqual(ids_a, ids_b)
+        self.assertEqual(plan_a.selected_sessions, plan_b.selected_sessions)
+        self.assertEqual(plan_a.session_weights, plan_b.session_weights)
 
-        # Every depth bucket, month, and client should be balanced near exact population ratio!
-        for db in ("1-2", "3-6", "7-20", "21+"):
-            cnt = sum(1 for s in plan_a.selected_sessions if depth_bucket_for_session(s) == db)
-            self.assertGreaterEqual(cnt, 45)
-            self.assertLessEqual(cnt, 55)
-        for m in months:
-            cnt = sum(1 for s in plan_a.selected_sessions if month_bucket_for_session(s) == m)
-            self.assertGreaterEqual(cnt, 45)
-            self.assertLessEqual(cnt, 55)
+        strata = {tuple(row["cell"]): row for row in plan_a.metadata["strata"]}
+        depth_buckets = ("1-2", "3-6", "7-20", "21+")
+        self.assertEqual(set(strata), {(month, depth) for month in months for depth in depth_buckets})
+        for (month, depth), row in strata.items():
+            selected = [s for s in plan_a.selected_sessions
+                        if month_bucket_for_session(s) == month and depth_bucket_for_session(s) == depth]
+            self.assertEqual(row["population"], 30)  # All three clients share this stratum.
+            self.assertIn(len(selected), (6, 7))
+            self.assertEqual(row["selected"], len(selected))
+            self.assertEqual(row["probability"], len(selected) / 30)
+            for s in selected:
+                self.assertEqual(plan_a.session_weights[f"{s['client']}:{s['session_id']}"], 30 / len(selected))
 
         # Adding 30 new sessions in a new month should preserve high overlap of earlier selected sessions.
         sessions_next = sessions + [_make_session("codex", f"new{i:03d}", turns=12, month="2026-12") for i in range(30)]
-        plan_next = plan_semantic_sample(sessions_next, max_sessions=200)
-        overlap = len(set(ids_a) & {s["session_id"] for s in plan_next.selected_sessions})
-        self.assertGreaterEqual(overlap, 175)
+        plan_next = plan_semantic_sample(sessions_next)
+        self.assertGreaterEqual(len(plan_a.session_weights.keys() & plan_next.session_weights.keys()), 87)
 
         # force_full overrides cap completely.
-        plan_full = plan_semantic_sample(sessions, max_sessions=200, force_full=True)
-        self.assertEqual(len(plan_full.selected_sessions), 480)
+        plan_full = plan_semantic_sample(sessions, force_full=True)
+        self.assertEqual(len(plan_full.selected_sessions), len(sessions))
+        self.assertEqual(plan_full.session_weights, {f"{s['client']}:{s['session_id']}": 1.0 for s in sessions})
         self.assertEqual(plan_full.metadata["policy"], "full_scorable")
 
     def test_water_flooding_protection_triggers_ht_weights_and_unbiased_scoring(self) -> None:

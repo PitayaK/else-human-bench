@@ -10,8 +10,8 @@ from .context_builder import _is_metadata_only_turn
 from .candidates import build_candidate_checks
 from .schemas import CHECKS, DIMENSIONS
 
-DEFAULT_MAX_SESSIONS = 1000
-DEFAULT_MAX_EPISODES = 500
+DEFAULT_MAX_SESSIONS = 100
+DEFAULT_MAX_EPISODES: int | None = None
 SHALLOW_FLOOD_RATIO = 0.65
 MIN_DEEP_QUOTA = 40
 def depth_bucket_for_session(session: dict) -> str:
@@ -161,7 +161,7 @@ def plan_semantic_sample(sessions, *, max_sessions=DEFAULT_MAX_SESSIONS, salt="d
     for s in eligible:
         depth = depth_bucket_for_session(s)
         block = "deep" if protect and depth in ("7-20", "21+") else "other"
-        cells[block][(str(s.get("client") or "unknown"), month_bucket_for_session(s), depth)].append(s)
+        cells[block][(month_bucket_for_session(s), depth)].append(s)
     selected, weights, strata = [], {}, []
     for block, groups in sorted(cells.items()):
         quota = (floor if block == "deep" else cap - floor) if protect else cap
@@ -177,7 +177,7 @@ def plan_semantic_sample(sessions, *, max_sessions=DEFAULT_MAX_SESSIONS, salt="d
         "selected_sessions": len(selected), "session_weighted": cap < total,
         "sampling_ratio": cap / total if total else 0.0, "weighted": cap < total,
         "water_flooding_protection_applied": protect, "excluded_non_scorable_sessions": dict(excluded),
-        "full_snapshot_gap_stats": gap, "stratification": ["client", "month", "depth_bucket"],
+        "full_snapshot_gap_stats": gap, "stratification": ["month", "depth_bucket"],
         "population_depth_counts": dict(depths),
         "sampled_depth_counts": dict(Counter(depth_bucket_for_session(s) for s in selected)),
         "sampled_client_counts": dict(Counter(s.get("client", "unknown") for s in selected)),

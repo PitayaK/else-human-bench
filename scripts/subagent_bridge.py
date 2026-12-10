@@ -70,7 +70,10 @@ def main(argv: list[str] | None = None) -> int:
     p_l2.add_argument("--client", action="append", default=[])
     p_l2.add_argument("--limit", type=int)
     p_l2.add_argument("--max-sessions", type=int, default=DEFAULT_MAX_SESSIONS)
-    p_l2.add_argument("--max-episodes", type=int, default=DEFAULT_MAX_EPISODES, help="Maximum eligible episodes for L3")
+    p_l2.add_argument(
+        "--max-episodes", type=int, default=DEFAULT_MAX_EPISODES,
+        help="Limit eligible L3 episodes (default: all eligible episodes from L2)",
+    )
     p_l2.add_argument("--full", action="store_true", help="Use all readable sessions and all eligible episodes")
     p_l2.add_argument("--sample-stratified", type=int)
     p_l2.add_argument("--seed", type=int, default=20261127)
