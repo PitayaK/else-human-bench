@@ -40,7 +40,7 @@ python3 -B scripts/submit_anonymous.py --file "$EVAL_DIR/anonymous_submission.js
 
 | 数据组 | 保留的内容 |
 | --- | --- |
-| 提交信息 | 一次提交的随机编号、格式和测量版本、观察窗口月份和实际跨度、可选的安装去重哈希 |
+| 提交信息 | 一次提交的随机编号、格式和测量版本、可选的抽样口径版本、观察窗口月份和实际跨度、可选的安装去重哈希 |
 | 评测器 | 公开宿主和规范化模型标签、推理档、执行方式、校准状态和探针汇总 |
 | 协作行为 | 工作片段与事件的实测及加权计数、十二题实测及加权档位、权重平方和、覆盖及执行状态 |
 | 使用统计 | 已观测的 M1–M5 汇总及其分母，含 M1 客户端汇总和 Token 记录覆盖 |
@@ -48,6 +48,8 @@ python3 -B scripts/submit_anonymous.py --file "$EVAL_DIR/anonymous_submission.js
 一份提交及其重试复用同一个编号。匿名安装号由本机随机生成，统计包只带盐化 SHA-256。它不读取硬件或账号信息，删掉 `~/.cache/else-human-bench/anon_install_id` 即可重置。CLI 生成包时可用 `--no-install-id` 省略该标识。包含去重哈希的完整统计包在落盘前通过契约校验与隐私自检。
 
 因缺少证据而未知的值使用 `null`，观察到零使用 `0`。十二题三档实测次数相加得到实际样本量。加权档位和权重平方和供客户端与服务端按[评分规范](L3_RUBRIC_AND_SCORING.md)复算有效样本量、分数与覆盖门禁。生成 3.0 统计包需要对应的 `--snapshot` 和其中的 M1 统计。
+
+已有抽样口径标记的报告通过 `submission_meta.bench_versions.sampling_design_version` 回传该标记。旧报告缺少标记时省略该字段，按未知口径统计。
 
 客户端与接收端逐项核对 `coverage.execution` 和 `coverage.sampling`。L2 以 `sampling.sampled_sessions` 对应应评数、`completed_sessions` 对应完成数。L3 使用 `sampling.episodes.selected_episodes` 和 `completed_episodes`。两处都有观测值时必须一致。执行侧缺少计数时使用对应的抽样计数，有应评数和完成数即可复算失败数与失败率。任一阶段失败率严格超过 30% 时不出综合分，即使 `execution` 为空对象。覆盖计数或失败率冲突会被接收端拒收，内部诊断码为 `invalid_coverage`。
 

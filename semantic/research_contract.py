@@ -98,7 +98,10 @@ def _validate_node(value: Any, schema: dict, path: str) -> None:
         allowed = [expected] if isinstance(expected, str) else expected
         if kind not in allowed and not (kind == "integer" and "number" in allowed):
             raise ValueError(f"Invalid value type at {path}")
-    if "enum" in schema and not any(type(value) is type(item) and value == item for item in schema["enum"]):
+    if "enum" in schema and not any(
+        value == item and (type(value) is type(item) or (kind in {"integer", "number"} and type(item) in (int, float)))
+        for item in schema["enum"]
+    ):
         raise ValueError(f"Unsupported value at {path}")
     if kind in {"integer", "number"}:
         if kind == "number" and not math.isfinite(value):

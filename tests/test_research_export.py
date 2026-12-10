@@ -129,6 +129,30 @@ class ResearchExportTests(unittest.TestCase):
             self.assertEqual(profile[counts], profile[f"weighted_{counts}"])
         self.assertFalse(profile["coverage"]["sampling"]["filtered_run"])
 
+    def test_sampling_design_version_is_exported_only_when_recorded(self):
+        field = "sampling_design_version"
+        cases = (
+            ({field: 1}, 1),
+            ({field: 2}, 2),
+            ({field: 2.0}, 2.0),
+            ({field: None}, None),
+            ({}, None),
+            (None, None),
+        )
+        for sampling_meta, version in cases:
+            with self.subTest(sampling_meta=sampling_meta):
+                report = aggregate_scores([], [], sampling_meta=sampling_meta)
+                payload = build_research_submission(report, [], [], raw_telemetry={"M1": {}})
+                versions = payload["submission_meta"]["bench_versions"]
+                if version is None:
+                    self.assertNotIn(field, versions)
+                else:
+                    self.assertEqual(versions[field], version)
+                self.assertNotIn(field, payload["capability_profile"]["coverage"]["sampling"])
+        invalid = aggregate_scores([], [], sampling_meta={field: True})
+        with self.assertRaisesRegex(ValueError, "sampling_design_version"):
+            build_research_submission(invalid, [], [], raw_telemetry={"M1": {}})
+
     def test_missing_and_known_zero_telemetry_stay_distinct(self):
         report = aggregate_scores([], [])
         raw = {

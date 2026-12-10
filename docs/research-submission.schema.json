@@ -36,7 +36,8 @@
             "l3_rubric_version": {"enum": ["3.0", null]},
             "scoring_version": {
               "enum": ["3.0"]
-            }
+            },
+            "sampling_design_version": {"type": "integer", "enum": [1, 2]}
           },
           "required": ["l1_revision", "metrics_revision", "l2_spec_version", "l3_rubric_version", "scoring_version"]
         },
