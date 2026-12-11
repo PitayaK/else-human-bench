@@ -135,6 +135,7 @@ class ResearchExportTests(unittest.TestCase):
             ({field: 1}, 1),
             ({field: 2}, 2),
             ({field: 2.0}, 2.0),
+            ({field: 3}, 3),
             ({field: None}, None),
             ({}, None),
             (None, None),
@@ -148,10 +149,34 @@ class ResearchExportTests(unittest.TestCase):
                     self.assertNotIn(field, versions)
                 else:
                     self.assertEqual(versions[field], version)
-                self.assertNotIn(field, payload["capability_profile"]["coverage"]["sampling"])
-        invalid = aggregate_scores([], [], sampling_meta={field: True})
-        with self.assertRaisesRegex(ValueError, "sampling_design_version"):
-            build_research_submission(invalid, [], [], raw_telemetry={"M1": {}})
+                sampling = payload["capability_profile"]["coverage"]["sampling"]
+                self.assertNotIn(field, sampling)
+                self.assertNotIn("unit", sampling["episodes"])
+                self.assertNotIn("limit", sampling["episodes"])
+        for version in (True, 5):
+            with self.subTest(invalid_version=version):
+                invalid = aggregate_scores([], [], sampling_meta={field: version})
+                with self.assertRaisesRegex(ValueError, "sampling_design_version"):
+                    build_research_submission(invalid, [], [], raw_telemetry={"M1": {}})
+
+    def test_v4_exports_the_l3_unit_and_only_the_applicable_cap(self):
+        for metadata, limit in (
+            ({"unit": "decision_point", "max_decisions": 520, "max_episodes": None}, {"limit": 520}),
+            ({"unit": "work_arc", "max_decisions": None, "max_episodes": 120}, {"limit": 120}),
+            ({"unit": "work_arc", "limit": None}, {"limit": None}),
+            ({"unit": "decision_point", "max_episodes": None}, {}),
+        ):
+            with self.subTest(metadata=metadata):
+                report = aggregate_scores([], [], sampling_meta={"sampling_design_version": 4, "episodes": {
+                    **metadata, "decision_ids": ["offline-private-decision"],
+                }})
+                payload = build_research_submission(report, [], [], raw_telemetry={"M1": {}})
+                self.assertEqual(payload["submission_meta"]["bench_versions"]["sampling_design_version"], 4)
+                self.assertEqual(payload["capability_profile"]["coverage"]["sampling"]["episodes"], {
+                    "unit": metadata["unit"], **limit,
+                    "total_episodes": None, "eligible_episodes": None,
+                    "selected_episodes": None, "completed_episodes": None,
+                })
 
     def test_missing_and_known_zero_telemetry_stay_distinct(self):
         report = aggregate_scores([], [])

@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import hashlib
-from copy import deepcopy
 import json
+import re
+from collections.abc import Iterable
+from copy import deepcopy
 from typing import Any
 
 from pipeline.redaction import REDACTION_VERSION, redact_text
@@ -14,9 +16,12 @@ from .candidates import build_candidate_checks
 from .context_builder import SessionView, render_decision_history
 from .llm_client import CODEX_INPUT_CHAR_LIMIT, LLMBackend, codex_request_text
 from .schemas import (
+    CHECKS,
     EXCLUDED_ATTRIBUTIONS,
     L3_RESPONSE_SCHEMA,
+    L3_WIRE_RESPONSE_SCHEMA,
     SCORED_VERDICTS,
+    hydrate_l3_response,
     validate_l3_output,
     validate_finalized_checks,
 )
@@ -93,8 +98,69 @@ L3_SYSTEM_PROMPT = """你是 else human bench 的 L3 语义能力判官（规范
 输出必须是严格 JSON。每个候选（包括条件题）须原样返回其 candidate_id、check_id、event_type 与 target，各一次。target 可能是程序分配的对象引用，依据同一决策时点的原文判断，引用按原值返回。每条判定必须提供准确的 evidence_turns（EXCLUDED_MODEL_ONLY/NO_OPPORTUNITY 可为空列表）和极简 reason（限 25 字以内一句话定性，严禁抄写长原话）。"""
 
 
+_L3_RUBRIC_START = re.compile(r"(?m)^二、12 条原子题[^\n]*\n")
+_L3_RUBRIC_END = re.compile(r"(?m)^输出必须是严格 JSON。")
+_L3_CHECK_HEADING = re.compile(r"(?m)^- \*\*(D\d+-C\d+)(?=（)[^\n]*\n")
+_L3_LEGACY_ECHO = (
+    "每个候选（包括条件题）须原样返回其 candidate_id、check_id、event_type 与 target，各一次。"
+    "target 可能是程序分配的对象引用，依据同一决策时点的原文判断，引用按原值返回。"
+)
+_L3_WIRE_ECHO = (
+    "每个候选（包括条件题）各返回一次。每条 checks 只输出 candidate_id、verdict、"
+    "actor_attribution、evidence_turns、reason。candidate_id 须原样返回本决策包的短编号。"
+    "target 可能是程序分配的对象引用，依据同一决策时点的原文判断。"
+    "程序按短编号补齐 check_id、event_type、target。"
+)
+
+
+def slice_l3_rubric(system_prompt: str, check_ids: Iterable[str]) -> str:
+    """Keep the original shared text and the complete blocks for the requested checks."""
+    requested = set(check_ids)
+    if not requested or not requested <= CHECKS.keys():
+        raise ValueError("L3 rubric slicing requires known candidate check IDs")
+
+    start = _L3_RUBRIC_START.search(system_prompt)
+    end = _L3_RUBRIC_END.search(system_prompt, start.end()) if start else None
+    if not start or not end:
+        raise ValueError("L3 rubric boundaries not found")
+    headings = list(_L3_CHECK_HEADING.finditer(system_prompt, start.end(), end.start()))
+    if len(headings) != len(CHECKS) or {heading[1] for heading in headings} != CHECKS.keys():
+        raise ValueError("L3 rubric must contain exactly one block for every check")
+
+    parts = [system_prompt[:headings[0].start()]]
+    for index, heading in enumerate(headings):
+        stop = headings[index + 1].start() if index + 1 < len(headings) else end.start()
+        body = system_prompt[heading.end():stop]
+        if any(line.strip() and not line.startswith("  ") for line in body.splitlines()):
+            raise ValueError("L3 rubric contains shared text between check blocks")
+        if heading[1] in requested:
+            parts.append(system_prompt[heading.start():stop])
+    parts.append(system_prompt[end.start():])
+    return "".join(parts)
+
+
+def _digest(value: Any) -> str:
+    return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+
+
+def _compact_l3_prompt(check_ids: Iterable[str]) -> str:
+    sliced = slice_l3_rubric(L3_SYSTEM_PROMPT, check_ids)
+    if sliced.count(_L3_LEGACY_ECHO) != 1:
+        raise ValueError("L3 rubric is missing its original candidate echo instructions")
+    return sliced.replace(_L3_LEGACY_ECHO, _L3_WIRE_ECHO, 1)
+
+
+def legacy_l3_prompt_sha256() -> str:
+    """Fingerprint the original full-rubric protocol for existing host manifests."""
+    payload = f"L3:{L3_RUBRIC_VERSION}:{REDACTION_VERSION}:{L3_SYSTEM_PROMPT}"
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+
+
 def prompt_sha256(system_prompt: str = L3_SYSTEM_PROMPT) -> str:
-    return hashlib.sha256(f"L3:{L3_RUBRIC_VERSION}:{REDACTION_VERSION}:{system_prompt}".encode("utf-8")).hexdigest()[:16]
+    parts = ["L3", L3_RUBRIC_VERSION, REDACTION_VERSION, system_prompt, L3_RESPONSE_SCHEMA]
+    if system_prompt == L3_SYSTEM_PROMPT:
+        parts.extend(("sliced-compact-v2", _L3_LEGACY_ECHO, _L3_WIRE_ECHO, L3_WIRE_RESPONSE_SCHEMA))
+    return _digest(parts)[:16]
 
 
 def group_candidates_by_decision(episode: dict, candidates: list[dict]) -> list[tuple[int, list[dict]]]:
@@ -104,6 +170,11 @@ def group_candidates_by_decision(episode: dict, candidates: list[dict]) -> list[
         cutoff = max(item.get("event_turn_indices") or [episode["u_end"]])
         groups.setdefault(cutoff, []).append(item)
     return sorted(groups.items())
+
+
+def decision_point_id(episode_uid: str, cutoff: int) -> str:
+    """Identify a scoring unit without changing its source arc or candidate IDs."""
+    return f"{episode_uid}/decision/{cutoff}"
 
 
 def _packet_ids(canonical_group: list[dict]) -> dict[str, str]:
@@ -211,8 +282,76 @@ def _decision_inputs(view: SessionView, episode: dict, candidates: list[dict]):
 
 def _episode_cache_key(ep_uid: str, inputs: list) -> str:
     # The rendered input includes the candidate manifest, human text and causal evidence.
-    digests = [hashlib.sha256(prompt.encode()).hexdigest() for _, _, prompt, _ in inputs]
-    return f"{ep_uid}:{hashlib.sha256(''.join(digests).encode()).hexdigest()}"
+    return f"{ep_uid}:{_digest([(cutoff, group, prompt, sorted(turns)) for cutoff, group, prompt, turns in inputs])}"
+
+
+def _read_decision_checkpoint(cache, key, cutoff, candidates, valid_turns):
+    hit = cache.get(**key)
+    if hit is None:
+        return None
+    payload, meta = hit
+    call = meta.get("call")
+    if (not isinstance(call, dict) or call.get("cutoff") != cutoff
+            or not isinstance(call.get("model"), str) or not call["model"]
+            or type(call.get("attempts")) is not int or call["attempts"] < 1
+            or meta.get("checkpoint_sha256") != _digest([key, payload, call])
+            or validate_l3_output(payload, candidates, valid_turns)):
+        return None
+    return payload, call
+
+
+def _judge_decision(
+    backend: LLMBackend,
+    *,
+    cutoff: int,
+    candidates: list[dict],
+    bindings: dict[str, str],
+    valid_turns: set[int],
+    system_prompt: str,
+    user_prompt: str,
+    manifest_sha256: str,
+    cache: SemanticCache | None,
+    max_retries: int,
+) -> tuple[dict, dict, bool]:
+    compact = system_prompt == L3_SYSTEM_PROMPT
+    schema = deepcopy(L3_WIRE_RESPONSE_SCHEMA if compact else L3_RESPONSE_SCHEMA)
+    schema["properties"]["checks"]["items"]["properties"]["candidate_id"]["enum"] = list(bindings)
+    if compact:
+        system_prompt = _compact_l3_prompt(row["check_id"] for row in candidates)
+    if cache is not None:
+        key = dict(
+            stage_kind="l3_decision",
+            manifest_sha256=manifest_sha256,
+            spec_version=L3_RUBRIC_VERSION,
+            judge_model=backend.model_id,
+            prompt_sha256=prompt_sha256(system_prompt),
+            target_key=_digest([backend.backend_name, "l3_judgement", cutoff, user_prompt, schema,
+                                candidates, bindings, sorted(valid_turns)]),
+        )
+        hit = _read_decision_checkpoint(cache, key, cutoff, candidates, valid_turns)
+        if hit is not None:
+            payload, call = hit
+            return payload, call, True
+
+    def canonical_payload(payload):
+        return hydrate_l3_response(payload, candidates) if compact else payload
+
+    res = backend.complete_json(
+        system_prompt=system_prompt,
+        user_prompt=user_prompt,
+        schema=schema,
+        schema_name="l3_judgement",
+        validator=lambda obj: validate_l3_output(canonical_payload(obj), candidates, valid_turns),
+        max_retries=max_retries,
+    )
+    payload = canonical_payload(res.data)
+    if validate_l3_output(payload, candidates, valid_turns):
+        raise ValueError("L3 response does not match the complete decision candidate manifest")
+    call = {"cutoff": cutoff, "model": res.model, "latency_ms": res.latency_ms,
+            "attempts": res.attempts, "usage": res.usage}
+    if cache is not None:
+        cache.put(**key, payload=payload, meta={"call": call, "checkpoint_sha256": _digest([key, payload, call])})
+    return payload, call, False
 
 
 def _empty_episode_judgement(episode: dict, model_id: str, p_sha: str) -> dict[str, Any]:
@@ -263,6 +402,71 @@ def _finalize_episode_judgement(
     }
 
 
+def _as_decision_point(record: dict, episode_uid: str, cutoff: int) -> dict:
+    return {**record, "ep_uid": decision_point_id(episode_uid, cutoff),
+            "source_ep_uid": episode_uid, "decision_cutoff": cutoff}
+
+
+def finalize_decision_judgement(
+    episode: dict,
+    cutoff: int,
+    raw_checks: list[dict],
+    *,
+    canonical_candidates: list[dict],
+    judge_model: str,
+    p_sha: str,
+) -> dict[str, Any]:
+    """Write accepted checks from this cutoff with the decision's scoring identity."""
+    group = dict(group_candidates_by_decision(episode, canonical_candidates)).get(cutoff)
+    if not group:
+        raise ValueError("Unknown decision cutoff in L3 candidate manifest")
+    record = _finalize_episode_judgement(episode, raw_checks, canonical_candidates=group,
+                                        judge_model=judge_model, p_sha=p_sha)
+    return _as_decision_point(record, episode["ep_uid"], cutoff)
+
+
+def judge_decision_point(
+    session_view: SessionView,
+    episode: dict,
+    cutoff: int,
+    backend: LLMBackend,
+    *,
+    manifest_sha256: str = "untracked",
+    cache: SemanticCache | None = None,
+    system_prompt: str = L3_SYSTEM_PROMPT,
+    max_retries: int = 3,
+) -> dict[str, Any]:
+    """Judge only this cutoff, retaining the original L2 context and candidates."""
+    groups = dict(group_candidates_by_decision(episode, build_candidate_checks(session_view, episode)))
+    group = groups.get(cutoff)
+    if not group:
+        raise ValueError("Unknown decision cutoff in L3 candidate manifest")
+    candidates, prompt, valid_turns = _prepare_decision_input(session_view, episode, group)
+    p_sha = prompt_sha256(system_prompt)
+
+    # A stock one-point arc may already have a complete legacy receipt.
+    if cache is not None and len(groups) == 1:
+        inputs = [(cutoff, candidates, prompt, valid_turns)]
+        ep_uid = episode["ep_uid"]
+        hit = cache.get(stage_kind="l3", manifest_sha256=manifest_sha256, spec_version=L3_RUBRIC_VERSION,
+                        judge_model=backend.model_id, prompt_sha256=p_sha, target_key=_episode_cache_key(ep_uid, inputs))
+        if hit is not None and _valid_cached_episode(hit[0], episode, group, inputs):
+            return _as_decision_point({**hit[0], "llm_calls": 0}, ep_uid, cutoff)
+
+    bindings = _packet_ids(group)
+    payload, call, cached = _judge_decision(
+        backend, cutoff=cutoff, candidates=candidates, bindings=bindings, valid_turns=valid_turns,
+        system_prompt=system_prompt, user_prompt=prompt, manifest_sha256=manifest_sha256,
+        cache=cache, max_retries=max_retries,
+    )
+    result = finalize_decision_judgement(episode, cutoff, _restore_packet_ids(payload["checks"], bindings),
+                                         canonical_candidates=group, judge_model=call["model"], p_sha=p_sha)
+    if validate_finalized_checks(result, group, valid_turns):
+        raise ValueError("Restored L3 verdicts do not match the decision candidate manifest")
+    result["llm_calls"] = 0 if cached else call["attempts"]
+    return result
+
+
 def judge_episode(
     session_view: SessionView,
     episode: dict,
@@ -297,27 +501,28 @@ def judge_episode(
 
     raw_checks = []
     calls = []
+    attempts = 0
+    decision_cache = cache if len(inputs) > 1 else None
     canonical_groups = dict(group_candidates_by_decision(episode, candidates))
     for cutoff, group, user_prompt, valid_turns in inputs:
         bindings = _packet_ids(canonical_groups[cutoff])
-        schema = deepcopy(L3_RESPONSE_SCHEMA)
-        schema["properties"]["checks"]["items"]["properties"]["candidate_id"]["enum"] = list(bindings)
-        res = backend.complete_json(
+        payload, call, cached = _judge_decision(
+            backend, cutoff=cutoff, candidates=group, bindings=bindings, valid_turns=valid_turns,
             system_prompt=system_prompt,
             user_prompt=user_prompt,
-            schema=schema,
-            schema_name="l3_judgement",
-            validator=lambda obj: validate_l3_output(obj, group, valid_turns),
+            manifest_sha256=manifest_sha256,
+            cache=decision_cache,
             max_retries=max_retries,
         )
-        raw_checks.extend(_restore_packet_ids(res.data["checks"], bindings))
-        calls.append({"cutoff": cutoff, "model": res.model, "latency_ms": res.latency_ms,
-                      "attempts": res.attempts, "usage": res.usage})
+        raw_checks.extend(_restore_packet_ids(payload["checks"], bindings))
+        calls.append({**call, "cached": True} if cached else call)
+        if not cached:
+            attempts += call["attempts"]
     model = calls[-1]["model"]
     result = _finalize_episode_judgement(episode, raw_checks, canonical_candidates=candidates, judge_model=model, p_sha=p_sha)
     if not _valid_cached_episode(result, episode, candidates, inputs):
         raise ValueError("Restored L3 verdicts do not match the complete canonical candidate manifest")
-    result["llm_calls"] = sum(call["attempts"] for call in calls)
+    result["llm_calls"] = attempts
     if cache is not None:
         cache.put(
             stage_kind="l3",

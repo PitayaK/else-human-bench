@@ -1,14 +1,23 @@
 """Offline L2 window accounting, full authored text, and local over-limit audit."""
 import json
 import re
+import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 
 from semantic.cache import SemanticCache
 from semantic.context_builder import PriorEvidence, SessionView, TurnView
 from semantic.l2_segmenter import L2_SYSTEM_PROMPT, plan_l2_windows, segment_session, valid_l2_episodes
-from semantic.llm_client import CODEX_INPUT_CHAR_LIMIT, LLMBackend, LLMCallResult, _validation_retry_prompt, codex_request_text
+from semantic.llm_client import (
+    CODEX_INPUT_CHAR_LIMIT,
+    LLMBackend,
+    LLMCallResult,
+    NonRetryableLLMError,
+    _validation_retry_prompt,
+    codex_request_text,
+)
 from semantic.pipeline import evaluate_session_views
 from tests.semantic_fixtures import scripted_checks
 from semantic.subagent_bridge import export_l2_shards, import_l2_and_export_l3, import_l3_and_score
@@ -58,6 +67,44 @@ class L2CharacterBudgetTests(unittest.TestCase):
         be = RecordingJudge()
         self.assertTrue(valid_l2_episodes(view, segment_session(view, be)["episodes"]))
         self.assertEqual(be.inputs, [w["prompt"] for w in windows])
+
+    def test_interrupted_session_reuses_only_an_intact_checkpoint_for_the_same_window(self):
+        class InterruptedJudge(RecordingJudge):
+            def _call_once(self, **kwargs):
+                if self.inputs:
+                    self.inputs.append(kwargs["user_prompt"])
+                    raise NonRetryableLLMError("fixture interruption")
+                return super()._call_once(**kwargs)
+
+        texts = [f"Turn {i}: check the draft." for i in range(61)]
+        view = make_view(texts)
+        windows = plan_l2_windows(view)[0]["windows"]
+        self.assertEqual(len(windows), 3)
+        for scenario in ("resume", "changed request", "corrupt checkpoint"):
+            with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as folder:
+                cache_path = Path(folder) / "cache.sqlite"
+                first = InterruptedJudge()
+                with SemanticCache(cache_path) as cache:
+                    with self.assertRaisesRegex(NonRetryableLLMError, "fixture interruption"):
+                        segment_session(view, first, manifest_sha256="fixture", cache=cache)
+                    self.assertEqual(cache.count("l2_window"), 1)
+                    self.assertEqual(cache.count("l2"), 0)
+                self.assertEqual(first.inputs, [w["prompt"] for w in windows[:2]])
+
+                resumed = view
+                if scenario == "changed request":
+                    resumed = make_view(["Changed first-turn evidence.", *texts[1:]])
+                elif scenario == "corrupt checkpoint":
+                    with closing(sqlite3.connect(cache_path)) as db, db:
+                        db.execute("UPDATE entries SET payload_json = '{}' WHERE stage_kind = 'l2_window'")
+
+                second = RecordingJudge()
+                expected_prompts = [w["prompt"] for w in plan_l2_windows(resumed)[0]["windows"]]
+                with SemanticCache(cache_path) as cache:
+                    actual = segment_session(resumed, second, manifest_sha256="fixture", cache=cache)
+                    self.assertEqual(actual, segment_session(resumed, second, manifest_sha256="fixture", cache=cache))
+                self.assertEqual(second.inputs, expected_prompts[1:] if scenario == "resume" else expected_prompts)
+                self.assertEqual(actual, segment_session(resumed, RecordingJudge(), manifest_sha256="fixture"))
 
     def test_single_impossible_turn_preserves_neighbours_and_audits_without_scoring_or_model_escape(self):
         view = make_view(["first decision", "x" * CODEX_INPUT_CHAR_LIMIT, "later decision"])

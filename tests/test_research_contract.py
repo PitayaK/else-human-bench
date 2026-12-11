@@ -44,6 +44,43 @@ class ResearchContractTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, r"Undeclared field at submission\.telemetry_m_summary\.M1$"):
             validate_research_submission(record)
 
+    def test_l3_sampling_unit_and_cap_follow_the_design_version(self):
+        record = read_sample("complete")
+        versions = record["submission_meta"]["bench_versions"]
+        episodes = record["capability_profile"]["coverage"]["sampling"]["episodes"]
+        for legacy in (1, 2, 3):
+            versions["sampling_design_version"] = legacy
+            validate_research_submission(record)
+        episodes["unit"] = "decision_point"
+        with self.assertRaisesRegex(ValueError, r"sampling\.episodes\.unit$"):
+            validate_research_submission(record)
+        versions["sampling_design_version"] = 4
+        validate_research_submission(record)
+        for unit, limit in (("decision_point", 520), ("work_arc", None)):
+            episodes.update(unit=unit, limit=limit)
+            validate_research_submission(record)
+        episodes["limit"] = episodes["selected_episodes"] - 1
+        with self.assertRaisesRegex(ValueError, r"sampling\.episodes\.limit$"):
+            validate_research_submission(record)
+        del episodes["limit"]
+        del episodes["unit"]
+        with self.assertRaisesRegex(ValueError, r"sampling\.episodes\.unit$"):
+            validate_research_submission(record)
+        del versions["sampling_design_version"]
+        episodes["limit"] = None
+        with self.assertRaisesRegex(ValueError, r"sampling\.episodes\.unit$"):
+            validate_research_submission(record)
+
+    def test_decision_point_failures_preserve_the_coverage_gate(self):
+        record = read_sample("execution_degraded")
+        record["submission_meta"]["bench_versions"]["sampling_design_version"] = 4
+        coverage = record["capability_profile"]["coverage"]
+        coverage["sampling"]["episodes"].update(unit="decision_point", limit=12)
+        validate_research_submission(record)
+        coverage["execution"]["l3_failed_episodes"] -= 1
+        with self.assertRaisesRegex(ValueError, "Inconsistent execution counts"):
+            validate_research_submission(record)
+
     def test_inconsistent_counts_and_nonfinite_numbers_are_rejected(self):
         for group, field, value in (
             ("checks", "weighted_fail", 1),

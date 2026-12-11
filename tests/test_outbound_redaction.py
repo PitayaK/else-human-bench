@@ -229,9 +229,11 @@ class OutboundRedactionTests(unittest.TestCase):
             _read_shards(manifest)  # covers full content-addressed binding after the substitutions
             for stage in ("l2", "l3"):
                 binding = _binding(stage, "fixture", self.hex_id, "fixture-run")
-                direct, = _write_shards(root / stage, [{"item_id": "C1", "target_key": "fixture:example",
-                                                        "prompt": self.pasted, "target": self.pasted}],
-                                        binding, 38000, 1)
+                item = {"item_id": "C1", "target_key": "fixture:example", "prompt": self.pasted,
+                        "target": self.pasted}
+                if stage == "l3":
+                    item["candidates"] = [{"check_id": "D3-C2"}]
+                direct, = _write_shards(root / stage, [item], binding, 38000, 1)
                 clean, _, _ = _read_shards({"binding": binding, "shards": [direct]})
                 self.assert_clean_text(json.dumps(clean))
 

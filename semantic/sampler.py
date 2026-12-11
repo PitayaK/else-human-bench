@@ -2,19 +2,25 @@
 from __future__ import annotations
 
 import hashlib
+import math
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from typing import Any
 
 from .context_builder import _is_metadata_only_turn
 from .candidates import build_candidate_checks
+from .l3_judge import decision_point_id, group_candidates_by_decision
 from .schemas import CHECKS, DIMENSIONS
 
-SAMPLING_DESIGN_VERSION = 2
-DEFAULT_MAX_SESSIONS = 100
+SAMPLING_DESIGN_VERSION = 4
+DEFAULT_MAX_SESSIONS = 140
+DEFAULT_MAX_DECISIONS = 555
 DEFAULT_MAX_EPISODES: int | None = None
-SHALLOW_FLOOD_RATIO = 0.65
-MIN_DEEP_QUOTA = 40
+DECISION_QUESTION_FLOOR = 8
+# Multipliers from the frozen month × depth replay, not scoring weights.
+DEPTH_ALLOCATION_WEIGHTS = {"1-2": 1.0, "3-6": 2.0, "7-20": 2 ** 1.75, "21+": 2 ** 2.5}
+
+
 def depth_bucket_for_session(session: dict) -> str:
     """Bucket a canonical session by turn depth (aligned to empirical check density)."""
     turns = session.get("turns") or []
@@ -74,31 +80,28 @@ def _rank(salt: str, identity: str) -> bytes:
     return hashlib.sha256(f"{salt}|{identity}".encode()).digest()
 
 
-def _draw_cells(cells, quota, *, identity, seed):
-    """Every sampled cell has a positive quota. Pool small cells if the cap requires it."""
-    if not cells:
-        return [], {}, []
-    if quota <= 0:
-        raise ValueError("Sampling quota must be positive")
-    if len(cells) > quota:
-        # Preserve large cells. Combine adjacent small cells in event/client/month
-        # order up to roughly one draw's population, instead of putting every
-        # unrepresented stratum into a single, arbitrarily under-sampled tail.
-        target_size = (sum(map(len, cells.values())) + quota - 1) // quota
-        combined, buffer = {}, []
-        for key in sorted(cells):
-            if len(cells[key]) >= target_size:
-                combined[("cell", *key)] = cells[key]
-                continue
-            buffer.extend(cells[key])
-            if len(buffer) >= target_size:
-                combined[("pool", str(len(combined)))] = buffer
-                buffer = []
-        if buffer:
+def _pool_small_cells(cells, quota):
+    if len(cells) <= quota:
+        return cells
+    # Preserve large cells and combine smaller cells up to roughly one draw's
+    # population so all members can still be sampled.
+    target_size = (sum(map(len, cells.values())) + quota - 1) // quota
+    combined, buffer = {}, []
+    for key in sorted(cells):
+        if len(cells[key]) >= target_size:
+            combined[("cell", *key)] = cells[key]
+            continue
+        buffer.extend(cells[key])
+        if len(buffer) >= target_size:
             combined[("pool", str(len(combined)))] = buffer
-        cells = combined
+            buffer = []
+    if buffer:
+        combined[("pool", str(len(combined)))] = buffer
+    return combined
 
-    sizes = {k: len(v) for k, v in cells.items()}
+
+def _proportional_quotas(sizes, quota):
+    """Apportion by population, with at least one place in each cell."""
     remaining_total = sum(sizes.values())
     remaining_quota = min(quota, remaining_total)
     alloc = {}
@@ -119,14 +122,96 @@ def _draw_cells(cells, quota, *, identity, seed):
         for k in order[:remaining_quota - sum(floors.values())]:
             floors[k] += 1
         alloc.update(floors)
+    return alloc
+
+
+def _draw_with_quotas(cells, alloc, *, identity, seed):
     picked, weights, design = [], {}, []
     for key in sorted(cells):
-        n, q = sizes[key], alloc[key]
+        n, q = len(cells[key]), alloc[key]
         chosen = sorted(cells[key], key=lambda x: (_rank(seed, identity(x)), identity(x)))[:q]
         picked.extend(chosen)
         weights.update({identity(x): n / q for x in chosen})
         design.append({"cell": list(key), "population": n, "selected": q, "probability": q / n})
     return picked, weights, design
+
+
+def _draw_cells(cells, quota, *, identity, seed):
+    """Draw proportionally with positive inclusion probability for every cell."""
+    if not cells:
+        return [], {}, []
+    if quota <= 0:
+        raise ValueError("Sampling quota must be positive")
+    cells = _pool_small_cells(cells, quota)
+    alloc = _proportional_quotas({key: len(cell) for key, cell in cells.items()}, quota)
+    return _draw_with_quotas(cells, alloc, identity=identity, seed=seed)
+
+
+def _weighted_depth_quotas(sizes: list[int], masses: list[float], quota: int) -> list[int]:
+    """Apportion clipped weight-proportional quotas, rounding by largest remainder."""
+    if quota == len(sizes):
+        return [1] * len(sizes)
+    if quota == sum(sizes):
+        return sizes.copy()
+
+    # Find the scale at which sum(clip(scale * mass, 1, size)) reaches quota.
+    # The slope changes only when a cell leaves its floor or reaches capacity.
+    breaks = []
+    for size, mass in zip(sizes, masses):
+        if size > 1:
+            breaks.extend(((1.0 / mass, mass), (size / mass, -mass)))
+    demand = float(len(sizes))
+    previous = slope = 0.0
+    for position, slope_change in sorted(breaks):
+        at_break = demand + (position - previous) * slope
+        if slope > 0 and at_break >= quota - 1e-11:
+            scale = previous + (quota - demand) / slope
+            break
+        previous, demand = position, at_break
+        slope += slope_change
+    else:
+        raise ValueError("Unable to allocate bounded depth quotas")
+
+    ideals = [max(1.0, min(size, round(scale * mass, 11))) for size, mass in zip(sizes, masses)]
+    alloc = [math.floor(value) for value in ideals]
+    order = sorted(
+        (i for i, size in enumerate(sizes) if alloc[i] < size),
+        key=lambda i: (-round(ideals[i] - alloc[i], 11), i),
+    )
+    remainder = quota - sum(alloc)
+    if not 0 <= remainder <= len(order):
+        raise ValueError("Unable to round bounded depth quotas")
+    for i in order[:remainder]:
+        alloc[i] += 1
+    return alloc
+
+
+def _sample_month_depth(eligible, cap, salt):
+    months = defaultdict(list)
+    for session in eligible:
+        months[(month_bucket_for_session(session),)].append(session)
+    months = _pool_small_cells(months, cap)
+    month_quotas = _proportional_quotas({month: len(rows) for month, rows in months.items()}, cap)
+    cells, quotas = {}, {}
+    for month, rows in months.items():
+        by_depth = defaultdict(list)
+        for session in rows:
+            by_depth[depth_bucket_for_session(session)].append(session)
+        groups = [((depth,), by_depth[depth], len(by_depth[depth]) * weight)
+                  for depth, weight in DEPTH_ALLOCATION_WEIGHTS.items() if by_depth[depth]]
+        quota = month_quotas[month]
+        while len(groups) > quota:
+            # Within a merged cell the draw is uniform, so all its sessions
+            # receive the same inclusion probability.
+            i = min(range(len(groups) - 1), key=lambda i: len(groups[i][1]) + len(groups[i + 1][1]))
+            depths_a, rows_a, mass_a = groups[i]
+            depths_b, rows_b, mass_b = groups[i + 1]
+            groups[i:i + 2] = [(depths_a + depths_b, rows_a + rows_b, mass_a + mass_b)]
+        alloc = _weighted_depth_quotas([len(rows) for _, rows, _ in groups], [mass for _, _, mass in groups], quota)
+        for (depths, members, _), q in zip(groups, alloc):
+            cells[month + depths] = members
+            quotas[month + depths] = q
+    return _draw_with_quotas(cells, quotas, identity=_session_id, seed=f"sessions|{salt}")
 
 
 @dataclass
@@ -154,22 +239,7 @@ def plan_semantic_sample(sessions, *, max_sessions=DEFAULT_MAX_SESSIONS, salt="d
     cap = total if force_full or max_sessions is None else min(total, max_sessions)
     gap = compute_snapshot_gap_stats(sessions)
     depths = Counter(depth_bucket_for_session(s) for s in eligible)
-    deep_n = depths["7-20"] + depths["21+"]
-    floor = min(MIN_DEEP_QUOTA, deep_n, cap // 3)
-    protect = bool(total and depths["1-2"] / total > SHALLOW_FLOOD_RATIO
-                   and deep_n >= 10 and cap * deep_n / total < floor)
-    cells = defaultdict(lambda: defaultdict(list))
-    for s in eligible:
-        depth = depth_bucket_for_session(s)
-        block = "deep" if protect and depth in ("7-20", "21+") else "other"
-        cells[block][(month_bucket_for_session(s), depth)].append(s)
-    selected, weights, strata = [], {}, []
-    for block, groups in sorted(cells.items()):
-        quota = (floor if block == "deep" else cap - floor) if protect else cap
-        items, w, design = _draw_cells(groups, quota, identity=_session_id, seed=f"sessions|{salt}")
-        selected.extend(items)
-        weights.update(w)
-        strata.extend(dict(row, block=block) for row in design)
+    selected, weights, strata = _sample_month_depth(eligible, cap, salt)
     selected.sort(key=lambda s: (str(s.get("started_at") or ""), _session_id(s)))
     return SamplingPlan(selected, weights, {
         "sampling_design_version": SAMPLING_DESIGN_VERSION,
@@ -178,8 +248,9 @@ def plan_semantic_sample(sessions, *, max_sessions=DEFAULT_MAX_SESSIONS, salt="d
         "max_sessions": None if force_full else max_sessions, "sampled_sessions": len(selected),
         "selected_sessions": len(selected), "session_weighted": cap < total,
         "sampling_ratio": cap / total if total else 0.0, "weighted": cap < total,
-        "water_flooding_protection_applied": protect, "excluded_non_scorable_sessions": dict(excluded),
+        "excluded_non_scorable_sessions": dict(excluded),
         "full_snapshot_gap_stats": gap, "stratification": ["month", "depth_bucket"],
+        "depth_allocation_weights": dict(DEPTH_ALLOCATION_WEIGHTS),
         "population_depth_counts": dict(depths),
         "sampled_depth_counts": dict(Counter(depth_bucket_for_session(s) for s in selected)),
         "sampled_client_counts": dict(Counter(s.get("client", "unknown") for s in selected)),
@@ -192,6 +263,163 @@ class EpisodeSamplingPlan:
     selected_ids: set[str]
     episode_weights: dict[str, float]
     metadata: dict[str, Any]
+
+
+@dataclass
+class DecisionSamplingPlan(EpisodeSamplingPlan):
+    selected_points: dict[str, set[int]]
+
+
+def _decision_question_labels(candidates):
+    """Put each point in one leaf; reserve distinct representatives where possible."""
+    populations = defaultdict(list)
+    dimension_counts = Counter()
+    for uid, questions in candidates.items():
+        for question in questions:
+            populations[question].append(uid)
+        dimension_counts.update({CHECKS[q]["dimension"] for q in questions})
+    natural = {
+        uid: min((CHECKS[q]["dimension"] for q in questions), key=lambda dim: (dimension_counts[dim], dim))
+        for uid, questions in candidates.items()
+    }
+    options = {
+        question: sorted(uids, key=lambda uid: (natural[uid] != CHECKS[question]["dimension"],
+                                               len(candidates[uid]), uid))
+        for question, uids in populations.items()
+    }
+    reserved = {}
+
+    def reserve(question, seen):
+        for uid in options[question]:
+            if uid in seen:
+                continue
+            seen.add(uid)
+            if uid not in reserved or reserve(reserved[uid], seen):
+                reserved[uid] = question
+                return True
+        return False
+
+    for question in sorted(populations, key=lambda q: (len(populations[q]), q)):
+        reserve(question, set())
+    return {
+        uid: reserved[uid] if uid in reserved else min(
+            (q for q in questions if CHECKS[q]["dimension"] == natural[uid]),
+            key=lambda q: (len(populations[q]), q),
+        )
+        for uid, questions in candidates.items()
+    }
+
+
+def _decision_dimension_quotas(sizes, floors, quota):
+    """Allocate bounded square-root quotas to keep smaller dimensions represented."""
+    if quota == sum(floors.values()):
+        return dict(floors)
+    if quota == sum(sizes.values()):
+        return dict(sizes)
+    masses = {dim: math.sqrt(size) for dim, size in sizes.items()}
+    breaks = []
+    for dim, size in sizes.items():
+        if floors[dim] < size:
+            mass = masses[dim]
+            breaks.extend(((floors[dim] / mass, mass), (size / mass, -mass)))
+    # Sweep the intervals of sum(clip(scale * mass, floor, size)).
+    total, slope, last = float(sum(floors.values())), 0.0, 0.0
+    for point, change in sorted(breaks):
+        upcoming = total + slope * (point - last)
+        if slope > 0 and upcoming >= quota - 1e-10:
+            scale = last + (quota - total) / slope
+            break
+        total, slope, last = upcoming, slope + change, point
+    else:
+        raise ArithmeticError("Unable to allocate L3 decision dimension quotas")
+    ideals = {dim: round(max(floors[dim], min(size, scale * masses[dim])), 12)
+              for dim, size in sizes.items()}
+    alloc = {dim: math.floor(ideal) for dim, ideal in ideals.items()}
+    order = sorted((dim for dim, n in alloc.items() if n < sizes[dim]),
+                   key=lambda dim: (-round(ideals[dim] - alloc[dim], 12), dim))
+    for dim in order[:quota - sum(alloc.values())]:
+        alloc[dim] += 1
+    if sum(alloc.values()) != quota:
+        raise ArithmeticError("L3 decision dimension quotas do not sum to the cap")
+    return alloc
+
+
+def _decision_question_quotas(sizes, quota):
+    """Reserve candidate points per question leaf, then fill proportionally."""
+    floor = DECISION_QUESTION_FLOOR
+    while sum(min(floor, n) for n in sizes.values()) > quota:
+        floor -= 1
+    alloc = {key: min(floor, n) for key, n in sizes.items()}
+    remaining = quota - sum(alloc.values())
+    if remaining:
+        capacity = {key: n - alloc[key] for key, n in sizes.items()}
+        total = sum(capacity.values())
+        extra = {key: n * remaining // total for key, n in capacity.items()}
+        order = sorted(capacity, key=lambda key: (-(capacity[key] * remaining % total), key))
+        for key in order[:remaining - sum(extra.values())]:
+            extra[key] += 1
+        for key in alloc:
+            alloc[key] += extra[key]
+    return alloc
+
+
+def plan_decision_sample(pairs, *, max_decisions=DEFAULT_MAX_DECISIONS, salt="default",
+                         session_weights=None) -> DecisionSamplingPlan:
+    """Sample causal decision points, retaining every candidate at each selected cutoff."""
+    if max_decisions is not None and max_decisions <= 0:
+        raise ValueError("max_decisions must be positive; use --full for a census")
+    inventory, candidates = {}, {}
+    for view, record in pairs:
+        for ep in record["episodes"]:
+            for cutoff, group in group_candidates_by_decision(ep, build_candidate_checks(view, ep)):
+                uid = decision_point_id(ep["ep_uid"], cutoff)
+                if uid in inventory:
+                    raise ValueError("Duplicate decision in sampling population")
+                inventory[uid] = (view, ep["ep_uid"], cutoff)
+                candidates[uid] = {item["check_id"] for item in group}
+    cap = len(inventory) if max_decisions is None else min(max_decisions, len(inventory))
+    cells = defaultdict(list)
+    for uid, question in sorted(_decision_question_labels(candidates).items()):
+        cells[(CHECKS[question]["dimension"], question)].append(uid)
+    seed = f"episodes|{salt}"
+    if cap < len(cells):
+        # A very small explicit cap still needs positive support for every point.
+        chosen, conditional, strata = _draw_cells(cells, cap, identity=str, seed=seed)
+    else:
+        dimensions = defaultdict(dict)
+        for key, members in cells.items():
+            dimensions[key[0]][key] = len(members)
+        quotas = _decision_dimension_quotas({d: sum(groups.values()) for d, groups in dimensions.items()},
+                                            {d: len(groups) for d, groups in dimensions.items()}, cap)
+        limits = {key: n for dim, groups in dimensions.items()
+                  for key, n in _decision_question_quotas(groups, quotas[dim]).items()}
+        chosen, conditional, strata = _draw_with_quotas(cells, limits, identity=str, seed=seed)
+
+    eligible_dims, selected_dims = Counter(), Counter()
+    eligible_questions, selected_questions = Counter(), Counter()
+    for questions in candidates.values():
+        eligible_dims.update({CHECKS[q]["dimension"] for q in questions})
+        eligible_questions.update(questions)
+    weights = {}
+    points = defaultdict(set)
+    for uid in chosen:
+        view, ep_uid, cutoff = inventory[uid]
+        first_weight = session_weights[view.target_key] if session_weights is not None else 1.0
+        weights[uid] = first_weight * conditional[uid]
+        points[ep_uid].add(cutoff)
+        selected_dims.update({CHECKS[q]["dimension"] for q in candidates[uid]})
+        selected_questions.update(candidates[uid])
+    return DecisionSamplingPlan(set(weights), weights, {
+        "seed": str(salt), "weighted": any(w != 1.0 for w in weights.values()),
+        "unit": "decision_point", "limit": max_decisions,
+        "policy": "full_eligible_episodes" if cap == len(inventory) else "stratified_episodes",
+        "max_episodes": None, "max_decisions": max_decisions, "total_episodes": len(inventory),
+        "eligible_episodes": len(inventory), "selected_episodes": len(weights),
+        "stratification": ["primary_dimension", "candidate_question_type"],
+        "dimension_coverage": {d: {"eligible": eligible_dims[d], "selected": selected_dims[d]} for d in DIMENSIONS},
+        "question_coverage": {q: {"eligible": eligible_questions[q], "selected": selected_questions[q]} for q in CHECKS},
+        "strata": strata,
+    }, dict(points))
 
 
 def _primary_dimensions(inventory, counts):
@@ -287,6 +515,7 @@ def plan_episode_sample(pairs, *, max_episodes=DEFAULT_MAX_EPISODES, salt="defau
         strata.extend(dict(row, primary_dimension=d) for row in design)
     return EpisodeSamplingPlan(set(weights), weights, {
         "seed": str(salt), "weighted": any(w != 1.0 for w in weights.values()),
+        "unit": "work_arc", "limit": None if force_full else max_episodes,
         "policy": "full_eligible_episodes" if cap == len(inventory) else "stratified_episodes",
         "max_episodes": None if force_full else max_episodes, "total_episodes": total_arcs,
         "eligible_episodes": len(inventory), "selected_episodes": len(weights),

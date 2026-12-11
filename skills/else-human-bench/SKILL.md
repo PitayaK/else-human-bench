@@ -13,7 +13,7 @@ description: Evaluate real human–AI collaboration from local Agent histories w
 
 > 这是一份面向个人的 AI 协作能力评测。
 >
-> else human bench 会在你的电脑上只读扫描本机保存的历史会话。评测默认抽取最多 **100 场对话**。
+> else human bench 会在你的电脑上只读扫描本机保存的历史会话。评测默认抽取最多 **140 场对话**。
 >
 > **无论你是否向「elsewhere」回传统计，评测都需要你已登录的模型服务切分对话和打分。** 评测用到的对话片段、必要的前情和工具执行信息会发给对应的模型服务商，使用你现有的订阅额度。程序会在发送前遮住能识别的常见密钥和密码。服务商收到的片段仍可能包含对话和工作内容。
 >
@@ -50,18 +50,18 @@ description: Evaluate real human–AI collaboration from local Agent histories w
 
 L1 和 M1–M5 对整个观测窗口全量处理。就绪状态为 `empty_or_web_only` 时，按 `stop_friendly_notice` 展示覆盖说明并结束。样本少或采集残缺时保留相应状态。
 
-L2 默认最多切分 100 场可读会话，超过上限按月份和会话深度（1–2、3–6、7–20、21+ 轮）分层抽样。L3 默认判分本轮完成 L2 后的全部可评工作弧。可用 `--max-episodes` 设置 L3 上限，超过上限时按事件和维度稀缺度、客户端和月份分层抽评，优先覆盖 D2、D5。程序用两阶段纳入概率的倒数还原得分权重，默认 L3 的条件纳入概率为 1。有效题数始终计实际判定。用户要求全评时，在首次导出或 CLI 评测命令加 `--full`，取消两层限额。
+L2 默认最多切分 140 场可读会话。超出时先按各月可读会话数分配名额，再在月内按四档真人轮数（1–2、3–6、7–20、21+ 轮）以 **1、2、3.363585661、5.656854249** 加权分配。L3 默认按五维和 12 个题型抽评最多 555 个决策点，抽中一轮就判该轮的全部候选。使用 `--max-decisions` 调整点数，显式使用 `--max-episodes` 时按工作弧抽评。程序用两阶段纳入概率的倒数还原得分权重。有效题数始终计实际判定。用户要求全评时，在首次导出或 CLI 评测命令加 `--full`，取消两层限额。
 
 ## 首选轨 · 本地订阅 CLI
 
-按预检结果执行。`recommended_track=local_cli` 时，将 `CLI_BACKEND` 设为 `local_cli_harnesses` 的首项，例如 `codex_cli` 或 `claude_cli`。预检优先列出当前宿主已登录的本地订阅 CLI。CLI 默认让每个 L2 窗口、每个 L3 决策 item 各自使用独立模型请求。主对话只需启动流水线、读取进度并交付报告。
+按预检结果执行。`recommended_track=local_cli` 时，将 `CLI_BACKEND` 设为 `local_cli_harnesses` 的首项，例如 `codex_cli` 或 `claude_cli`。预检优先列出当前宿主已登录的本地订阅 CLI。符合门槛的 L2 短会话最多三场一包，每场独立校验。其他 L2 窗口和各个 L3 决策点使用独立请求。主对话只需启动流水线、读取进度并交付报告。
 
 ```sh
 "$PY" -B scripts/run_semantic_eval.py --backend "$CLI_BACKEND" --snapshot "$SNAP_DIR" --output "$EVAL_DIR" --workers 12 --continue-on-error
 "$PY" -B scripts/build_report.py --eval-dir "$EVAL_DIR" --snapshot "$SNAP_DIR" --html-out "$EVAL_DIR/else-human-bench-report.html"
 ```
 
-此流程只使用预检确认的订阅 CLI，保留默认单条请求方式。如果校准时首选 CLI 的订阅已无法使用，按预检顺序尝试其他可用订阅 CLI。无可用 CLI 或预检直接给出 `host_subagent` 时，进入下面的 GUI 轨。
+此流程使用预检确认的订阅 CLI。需要单条 L2 对照时加 `--no-batch`。如果校准时首选 CLI 的订阅已无法使用，按预检顺序尝试其他可用订阅 CLI。无可用 CLI 或预检直接给出 `host_subagent` 时，进入下面的 GUI 轨。
 
 ## 备选轨 · GUI 宿主原生子 Agent
 
@@ -71,7 +71,7 @@ L2 默认最多切分 100 场可读会话，超过上限按月份和会话深度
    "$PY" -B scripts/subagent_bridge.py export-canary --output "$EVAL_DIR" --judge-model "$JUDGE_MODEL"
    ```
 
-   已校准且缓存命中时跳过探针派发。否则本轮 20 题探针共派两个子 Agent。一个处理 `l2_shards[]` 中的 L2 探针包，一个处理 `l3_shards[]` 中的 L3 探针包。分别装载 [L2 worker 协议](references/l2_worker_prompt.md) 或 [L3 worker 协议](references/l3_worker_prompt.md)，仅读完整 `input_path`，将结果写入该分片的 `output_path`。长分片按字节翻页读到末尾。
+   已校准且缓存命中时跳过探针派发。否则本轮 20 题探针共派两个子 Agent。L2 探针装载 [L2 worker 协议](references/l2_worker_prompt.md)。L3 探针仅读取该分片导出的 `worker_prompt_path` 作为判分指令，接续旧分片时沿用旧版协议。两者都读完整 `input_path`，将结果写入该分片的 `output_path`。长分片按字节翻页读到末尾。
 
    ```sh
    "$PY" -B scripts/subagent_bridge.py score-canary --output "$EVAL_DIR" --judge-model "$JUDGE_MODEL"
@@ -79,7 +79,7 @@ L2 默认最多切分 100 场可读会话，超过上限按月份和会话深度
 
    探针未通过时更换合适的模型重新导出、执行与校准，最终展示真实校准状态。
 
-2. 导出 L2。每个 item 是一场会话的一个窗口。正式分片默认每包最多 5 个 item，按输入 JSON 的 UTF-8 大小控制在约 38 KB 内，单条超长时独占一包。每包只派一个 worker，使主对话只需管理分片和完成状态。做严格单条对照时给下列命令加 `--max-items-per-shard 1`，L3 继承此设置，也可在 `import-l2-export-l3` 时显式覆写。
+2. 导出 L2。每个 item 是一场会话的一个窗口。符合门槛的短会话最多三条一包，其他窗口独立派发，输入 JSON 有约 38 KB 的软上限。每包只派一个 worker，使主对话只需管理分片和完成状态。做严格单条对照时给下列命令加 `--max-items-per-shard 1`，L3 继承此设置，也可在 `import-l2-export-l3` 时显式覆写。
 
    ```sh
    "$PY" -B scripts/subagent_bridge.py export-l2 --snapshot "$SNAP_DIR" --output "$EVAL_DIR" --judge-model "$JUDGE_MODEL" --workers 12
@@ -95,7 +95,7 @@ L2 默认最多切分 100 场可读会话，超过上限按月份和会话深度
 
    退出码 2、状态 `needs_retry` 表示存在缺失或无效的回执。依次处理当前命令返回的 `retry_shards[]` 并重试同一导入命令。重试使用新任务的绑定。只采信当前 manifest 列出的回执；禁止把旧输出复制、重新贴标签或汇入本轮。遇 429 时停止新派发，执行当前阶段的导入以保存已验证结果，额度恢复后处理待补工作。确认存在无法恢复的缺口时可用 `--allow-partial`，将失败及缺失范围记入报告。
 
-4. 按 L3 worker 协议派发 `shards[]`，每个 item 只含一个入选弧在同一决策时点的候选组。正式 L3 的同一个包最多包含每场会话的一个 item，以隔离同一会话的不同决策时点。GUI worker 可看到同包的其他会话，逐条判定时只使用当前 item 的证据。回执使用相同绑定格式，`results[item_id]` 包含 `checks`。逐个候选原样回填本 item 的短编号 `candidate_id`（如 `C1`）、题号、事件及对象。待该弧的所有时点组都通过校验后，程序合并判定，再以工作弧为单位应用抽样权重。
+4. 按 `shards[]` 派发 L3 worker。读取该分片的 `worker_prompt_path`，其中的判分指令只含本分片候选所需规则和通用约束。若接续旧版分片且无该字段，使用 [旧版 L3 worker 协议](references/l3_worker_prompt.md)。每个 item 只含一个决策点的候选。正式 L3 的同一个包最多包含每场会话的一个 item，以隔离同一会话的不同决策时点。GUI worker 可看到同包的其他会话，逐条判定时只使用当前 item 的证据。回执使用相同绑定格式，`results[item_id]` 包含 `checks`。逐个候选原样回填本 item 的短编号 `candidate_id`（如 `C1`）和判定字段，题号、事件和对象由程序回填。程序按清单记录的抽样单位应用权重，决策点模式下通过校验的同弧其他点可以继续参与计分。
 
    ```sh
    "$PY" -B scripts/subagent_bridge.py import-l3-score --snapshot "$SNAP_DIR" --output "$EVAL_DIR" --judge-model "$JUDGE_MODEL" --host-harness "<当前宿主>" --execution-mode host_subagent --build-html

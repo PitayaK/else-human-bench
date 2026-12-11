@@ -360,6 +360,39 @@ def _attach_episode_metadata(session_view: SessionView, raw_episodes: list[dict]
     return final
 
 
+def _segment_window(window, backend, *, session_key, manifest_sha256, cache, p_sha, system_prompt, max_retries):
+    indices = window["indices"]
+    schema_name = "l2_segmentation"
+    if cache is not None:
+        # Bind the checkpoint to the entire request, including the context from
+        # adjacent rounds and the response contract, before using a cached reply.
+        target_key = _digest([session_key, backend.backend_name, indices, system_prompt,
+                              window["prompt"], schema_name, L2_RESPONSE_SCHEMA])
+        cache_key = {"stage_kind": "l2_window", "manifest_sha256": manifest_sha256,
+                     "spec_version": L2_SPEC_VERSION, "judge_model": backend.model_id,
+                     "prompt_sha256": p_sha, "target_key": target_key}
+        hit = cache.get(**cache_key)
+        if hit is not None:
+            payload, meta = hit
+            call = meta.get("call")
+            if (isinstance(call, dict) and isinstance(call.get("model"), str) and call["model"]
+                    and meta.get("checkpoint_sha256") == _digest([cache_key, payload, call])
+                    and not validate_l2_window(payload, indices)):
+                return payload["episodes"], {**call, "cached": True}
+
+    res = backend.complete_json(
+        system_prompt=system_prompt, user_prompt=window["prompt"], schema=L2_RESPONSE_SCHEMA,
+        schema_name=schema_name, validator=lambda obj: validate_l2_window(obj, indices),
+        max_retries=max_retries,
+    )
+    call = {"window": [indices[0], indices[-1]], "request_chars": window["request_chars"],
+            "model": res.model, "latency_ms": res.latency_ms, "attempts": res.attempts, "usage": res.usage}
+    if cache is not None and not validate_l2_window(res.data, indices):
+        cache.put(**cache_key, payload=res.data,
+                  meta={"call": call, "checkpoint_sha256": _digest([cache_key, res.data, call])})
+    return res.data["episodes"], call
+
+
 def segment_session(
     session_view: SessionView,
     backend: LLMBackend,
@@ -375,24 +408,24 @@ def segment_session(
     if hit is not None:
         return hit
 
+    plan = plan_l2_windows(session_view, system_prompt)
+    # Single-window sessions already have a whole-session checkpoint and cannot
+    # be partially complete. Keep their cache at that granularity.
+    window_cache = cache if sum(len(run.get("windows", [])) for run in plan) > 1 else None
     all_raw_episodes = []
     call_meta = []
-    for run in plan_l2_windows(session_view, system_prompt):
+    for run in plan:
         if run["kind"] != "windows":
             all_raw_episodes.append(run["episode"])
             continue
         windows = []
         for window in run["windows"]:
-            indices = window["indices"]
-            res = backend.complete_json(
-                system_prompt=system_prompt, user_prompt=window["prompt"], schema=L2_RESPONSE_SCHEMA,
-                schema_name="l2_segmentation", validator=lambda obj, idx=indices: validate_l2_window(obj, idx),
-                max_retries=max_retries,
+            episodes, call = _segment_window(
+                window, backend, session_key=session_view.session_key, manifest_sha256=manifest_sha256,
+                cache=window_cache, p_sha=p_sha, system_prompt=system_prompt, max_retries=max_retries,
             )
-            call_meta.append({"window": [indices[0], indices[-1]], "request_chars": window["request_chars"],
-                              "model": res.model, "latency_ms": res.latency_ms, "attempts": res.attempts,
-                              "usage": res.usage})
-            windows.append((indices, res.data["episodes"]))
+            call_meta.append(call)
+            windows.append((window["indices"], episodes))
         for ep in stitch_window_episodes(windows):
             all_raw_episodes.append({**ep, "evidence_status": "scorable"})
 

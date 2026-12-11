@@ -1079,6 +1079,15 @@ def _research_coverage(report: dict) -> dict:
     coverage = report["coverage"]
     sampling = report.get("sampling") or {}
     episodes = sampling.get("episodes") or {}
+    l3_sampling = _pick(episodes, "total_episodes", "eligible_episodes", "selected_episodes", "completed_episodes")
+    if "unit" in episodes:
+        l3_sampling["unit"] = episodes["unit"]
+        if "limit" in episodes:
+            l3_sampling["limit"] = episodes["limit"]
+        else:
+            native_limit = "max_decisions" if episodes["unit"] == "decision_point" else "max_episodes"
+            if native_limit in episodes:
+                l3_sampling["limit"] = episodes[native_limit]
     execution = coverage.get("execution") or {}
     full_gap = sampling.get("full_snapshot_gap_stats")
     sampling_policy = sampling.get("policy")
@@ -1103,7 +1112,7 @@ def _research_coverage(report: dict) -> dict:
             "completed_sessions": coverage.get("sessions_evaluated"),
             "weighted": bool(report["composite"].get("horvitz_thompson_weighted")),
             "filtered_run": bool(sampling.get("filtered_run")),
-            "episodes": _pick(episodes, "total_episodes", "eligible_episodes", "selected_episodes", "completed_episodes"),
+            "episodes": l3_sampling,
             "dimension_coverage": {
                 dim: _pick(counts, "eligible", "selected")
                 for dim, counts in (episodes.get("dimension_coverage") or {}).items() if dim in DIMENSIONS
