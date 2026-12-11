@@ -61,7 +61,7 @@ L2 默认最多切分 140 场可读会话。超出时先按各月可读会话数
 "$PY" -B scripts/build_report.py --eval-dir "$EVAL_DIR" --snapshot "$SNAP_DIR" --html-out "$EVAL_DIR/else-human-bench-report.html"
 ```
 
-此流程使用预检确认的订阅 CLI。需要单条 L2 对照时加 `--no-batch`。如果校准时首选 CLI 的订阅已无法使用，按预检顺序尝试其他可用订阅 CLI。无可用 CLI 或预检直接给出 `host_subagent` 时，进入下面的 GUI 轨。
+此流程使用预检确认的订阅 CLI。需要对比单条和合包时，单条组加 `--no-batch`，两组分别使用独立评估目录和语义缓存。如果校准时首选 CLI 的订阅已无法使用，按预检顺序尝试其他可用订阅 CLI。无可用 CLI 或预检直接给出 `host_subagent` 时，进入下面的 GUI 轨。
 
 ## 备选轨 · GUI 宿主原生子 Agent
 
@@ -79,7 +79,7 @@ L2 默认最多切分 140 场可读会话。超出时先按各月可读会话数
 
    探针未通过时更换合适的模型重新导出、执行与校准，最终展示真实校准状态。
 
-2. 导出 L2。每个 item 是一场会话的一个窗口。符合门槛的短会话最多三条一包，其他窗口独立派发，输入 JSON 有约 38 KB 的软上限。每包只派一个 worker，使主对话只需管理分片和完成状态。做严格单条对照时给下列命令加 `--max-items-per-shard 1`，L3 继承此设置，也可在 `import-l2-export-l3` 时显式覆写。
+2. 导出 L2。每个 item 是一场会话的一个窗口。符合门槛的短会话最多三条一包，其他窗口独立派发，输入 JSON 有约 38 KB 的软上限。每包只派一个 worker，使主对话只需管理分片和完成状态。做严格单条对照时，用独立评估目录并给下列命令加 `--max-items-per-shard 1`。L3 继承此设置，也可在 `import-l2-export-l3` 时显式覆写。
 
    ```sh
    "$PY" -B scripts/subagent_bridge.py export-l2 --snapshot "$SNAP_DIR" --output "$EVAL_DIR" --judge-model "$JUDGE_MODEL" --workers 12
