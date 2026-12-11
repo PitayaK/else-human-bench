@@ -23,7 +23,7 @@ if str(ROOT) not in sys.path:
 from pipeline.cli_diagnostics import RedactingArgumentParser, run_cli
 from pipeline.redaction import redact_data, redact_text
 from semantic.canary import DEFAULT_CANARY_CACHE_PATH
-from semantic.sampler import DEFAULT_MAX_EPISODES, DEFAULT_MAX_SESSIONS
+from semantic.sampler import DEFAULT_MAX_DECISIONS, DEFAULT_MAX_SESSIONS
 from semantic.subagent_bridge import (
     DEFAULT_MAX_ITEMS_PER_SHARD,
     DEFAULT_SOFT_MAX_BYTES,
@@ -64,17 +64,17 @@ def main(argv: list[str] | None = None) -> int:
     p_l2.add_argument("--workers", type=int, default=DEFAULT_TARGET_WORKERS)
     p_l2.add_argument("--soft-max-bytes", type=int, default=DEFAULT_SOFT_MAX_BYTES)
     p_l2.add_argument("--max-items-per-shard", type=int, default=DEFAULT_MAX_ITEMS_PER_SHARD,
-                      help="Cap on work items per GUI packet; 1 for strict isolation (default: 5)")
+                      help="Cap on work items per GUI packet; L2 groups only eligible short sessions, up to 3; 1 isolates each item")
     p_l2.add_argument("--cache", type=Path)
     p_l2.add_argument("--session-id", action="append", default=[])
     p_l2.add_argument("--client", action="append", default=[])
     p_l2.add_argument("--limit", type=int)
     p_l2.add_argument("--max-sessions", type=int, default=DEFAULT_MAX_SESSIONS)
-    p_l2.add_argument(
-        "--max-episodes", type=int, default=DEFAULT_MAX_EPISODES,
-        help="Limit eligible L3 episodes (default: all eligible episodes from L2)",
-    )
-    p_l2.add_argument("--full", action="store_true", help="Use all readable sessions and all eligible episodes")
+    l3_sample = p_l2.add_mutually_exclusive_group()
+    l3_sample.add_argument("--max-decisions", type=int,
+                           help=f"Limit eligible L3 decision points (default: {DEFAULT_MAX_DECISIONS})")
+    l3_sample.add_argument("--max-episodes", type=int, help="Use work-arc sampling with this L3 limit")
+    p_l2.add_argument("--full", action="store_true", help="Use all readable sessions and judge all eligible work arcs")
     p_l2.add_argument("--sample-stratified", type=int)
     p_l2.add_argument("--seed", type=int, default=20261127)
 
@@ -146,6 +146,7 @@ def main(argv: list[str] | None = None) -> int:
             limit=args.limit,
             max_sessions=args.max_sessions,
             max_episodes=args.max_episodes,
+            max_decisions=args.max_decisions,
             force_full=args.full,
             stratified_sample=args.sample_stratified,
             sample_seed=args.seed,

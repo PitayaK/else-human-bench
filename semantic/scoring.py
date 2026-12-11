@@ -412,18 +412,21 @@ def sampling_description(report):
     execution = report.get("coverage", {}).get("execution", {})
     completed = execution.get("l3_completed_episodes", episodes.get("completed_episodes", 0))
     scanned = sampling.get("total_snapshot_sessions", sampling.get("total_input_sessions", sampling.get("sampled_sessions", 0)))
-    lines = [f"全量扫描 {scanned} 场，L2 完成切分 {report['coverage']['sessions_evaluated']} 场，"
-             f"共 {episodes['total_episodes']} 个工作弧。可评 {episodes['eligible_episodes']} 个，"
-             f"L3 抽中 {episodes['selected_episodes']} 个，完成 {completed} 个。"]
+    unit = "决策点" if episodes.get("unit") == "decision_point" else "工作弧"
+    lines = [f"全量扫描 {scanned} 场，L2 完成切分 {report['coverage']['sessions_evaluated']} 场。"]
+    if episodes.get("unit") != "decision_point":
+        lines.append(f"L2 共切出 {episodes['total_episodes']} 个工作弧。")
+    lines.append(f"可评{unit} {episodes['eligible_episodes']} 个，"
+                 f"L3 抽中 {episodes['selected_episodes']} 个，完成 {completed} 个。")
     dims = episodes.get("dimension_coverage", {})
     if dims:
-        lines.append("各维抽中/可评工作弧：" + "、".join(
+        lines.append(f"各维抽中/可评{unit}：" + "、".join(
             f"{d} {v['selected']}/{v['eligible']}" for d, v in dims.items()) + "。")
     if report["coverage"].get("input_limit_turns"):
         lines.append(f"完整单轮输入超限 {report['coverage']['input_limit_turns']} 轮。")
     if execution.get("l2_failed_sessions") or execution.get("l3_failed_episodes"):
         lines.append(f"执行缺口：L2 失败 {execution.get('l2_failed_sessions', 0)} 场，"
-                     f"L3 失败 {execution.get('l3_failed_episodes', 0)} 弧。")
+                     f"L3 失败 {execution.get('l3_failed_episodes', 0)} 个{unit}。")
     return " ".join(lines)
 
 

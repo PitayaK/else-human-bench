@@ -24,30 +24,44 @@ from tests.semantic_fixtures import scripted_checks
 class FixedTwoPassJudge(LLMBackend):
     backend_name = "offline-fixture"
 
-    def __init__(self, fail_episode=None):
+    def __init__(self, fail_episode=None, *, merge_arc=False, fail_cutoff=None):
         self.requests = []
         self.lock = threading.Lock()
         self.fail_episode = fail_episode
+        self.merge_arc = merge_arc
+        self.fail_cutoff = fail_cutoff
 
     @property
     def model_id(self):
         return "offline-fixture"
 
+    def _episodes(self, prompt):
+        indices = json.loads(re.search(r"window_turn_indices=(\[[\d, ]+\])", prompt)[1])
+        events = [{"event_type": "decision_fork", "turn_indices": [i], "target": f"choice-{i}",
+                   "evidence_note": "A decision was made."} for i in indices]
+        common = {"stage": "S1", "is_sim": False, "goal_summary": "Choose."}
+        if self.merge_arc:
+            return [{**common, "u_start": indices[0], "u_end": indices[-1], "events": events}]
+        return [{**common, "u_start": i, "u_end": i, "events": [event]} for i, event in zip(indices, events)]
+
     def _call_once(self, *, system_prompt, user_prompt, schema, schema_name):
         with self.lock:
             self.requests.append(schema_name)
         if schema_name == "l2_segmentation":
-            indices = json.loads(re.search(r"window_turn_indices=(\[[\d, ]+\])", user_prompt)[1])
-            episodes = []
-            for i in indices:
-                event = {"event_type": "decision_fork", "turn_indices": [i], "target": "choice",
-                         "evidence_note": "A decision was made."}
-                episodes.append({"u_start": i, "u_end": i, "stage": "S1", "is_sim": False,
-                                 "goal_summary": "Choose.", "events": [event]})
-            reply = {"episodes": episodes}
+            reply = {"episodes": self._episodes(user_prompt)}
+        elif schema_name == "l2_batch_segmentation":
+            blocks = re.findall(r'=== \[SESSION session_key="([^"]+)"\] ===\n(.*?)\n=== \[/SESSION\] ===',
+                                user_prompt, re.S)
+            reply = {"sessions": [{"session_key": key, "episodes": self._episodes(prompt)} for key, prompt in blocks]}
         else:
             if self.fail_episode is not None and f"ep_uid={self.fail_episode}," in user_prompt:
                 raise RuntimeError("Synthetic unavailable episode")
+            if self.merge_arc:
+                cutoff = int(re.search(r"turns=\d+\.\.(\d+)", user_prompt)[1])
+                if cutoff == self.fail_cutoff:
+                    raise RuntimeError("Synthetic unavailable decision")
+                if cutoff == 1 and "I choose option 1." in user_prompt:
+                    raise AssertionError("L3 evidence includes a future turn")
             reply = scripted_checks(user_prompt)
         return LLMCallResult(data=reply, backend=self.backend_name, model=self.model_id, latency_ms=1)
 
@@ -69,8 +83,8 @@ class TwoStageCLIContract(unittest.TestCase):
                             "context_path": [{"event_id": t["event_id"]} for t in turns]})
         (self.snapshot / "canonical_sessions.jsonl").write_text("".join(json.dumps(r) + "\n" for r in records))
 
-    def evaluate(self, directory, workers, *extra, fail_episode=None):
-        backend = FixedTwoPassJudge(fail_episode)
+    def evaluate(self, directory, workers, *extra, fail_episode=None, merge_arc=False, fail_cutoff=None):
+        backend = FixedTwoPassJudge(fail_episode, merge_arc=merge_arc, fail_cutoff=fail_cutoff)
         decision = SimpleNamespace(
             host_harness="fixture", detection_reason="offline", calibration_status="test",
             l2_backend=backend, l3_backend=backend,
@@ -93,17 +107,19 @@ class TwoStageCLIContract(unittest.TestCase):
         selection = None
         for workers in (1, 4):
             name = f"sample-{workers}"
-            requests, score, picked = self.evaluate(name, workers, "--max-episodes", "5")
+            requests, score, picked = self.evaluate(name, workers, "--max-episodes", "5", "--no-batch")
             self.assertEqual(len(picked), 5)
             perf = score["performance"]
             self.assertEqual(perf["l2_work_units"], 4)
             self.assertEqual(perf["l2_llm_calls"], 5)  # one 42-turn session uses two windows
             self.assertEqual(perf["l3_llm_calls"], 5)
             self.assertEqual(requests, ["l2_segmentation"] * 5 + ["l3_judgement"] * 5)
+            self.assertEqual(score["sampling"]["episodes"]["unit"], "work_arc")
+            self.assertEqual(score["sampling"]["episodes"]["limit"], 5)
             if selection is not None:
                 self.assertEqual(selection, picked)
             selection = picked
-            repeated, cached, cached_selection = self.evaluate(name, workers, "--max-episodes", "5")
+            repeated, cached, cached_selection = self.evaluate(name, workers, "--max-episodes", "5", "--no-batch")
             self.assertEqual(repeated, [])
             self.assertEqual(cached["performance"]["l2_llm_calls"], 0)
             self.assertEqual(cached["performance"]["l3_llm_calls"], 0)
@@ -115,11 +131,60 @@ class TwoStageCLIContract(unittest.TestCase):
         self.assertEqual(small["performance"]["l2_work_units"], 2)
         self.assertEqual(len(few), 1)
         self.assertFalse(small["sampling"]["filtered_run"])
-        self.assertEqual(small["sampling"]["sampling_design_version"], 2)
+        self.assertEqual(small["sampling"]["sampling_design_version"], 4)
         _, full, all_arcs = self.evaluate("full", 4, "--max-sessions", "2", "--max-episodes", "1", "--full")
         self.assertEqual(full["performance"]["l2_work_units"], 4)
         self.assertEqual(len(all_arcs), 48)
         self.assertEqual(full["performance"]["l3_llm_calls"], 48)
+        self.assertEqual(full["sampling"]["episodes"]["unit"], "work_arc")
+        self.assertIsNone(full["sampling"]["episodes"]["limit"])
+        _, full_from_decisions, same_arcs = self.evaluate("full-with-point-cap", 4, "--max-decisions", "1", "--full")
+        self.assertEqual(same_arcs, all_arcs)
+        self.assertEqual(full_from_decisions["sampling"]["episodes"]["unit"], "work_arc")
+        self.assertIsNone(full_from_decisions["sampling"]["episodes"]["limit"])
+
+    def test_default_decision_mode_batches_only_short_l2_sessions(self):
+        requests, report, judged = self.evaluate("default", 3)
+        self.assertEqual(set(requests[:3]), {"l2_segmentation", "l2_batch_segmentation"})
+        self.assertEqual(requests.count("l2_segmentation"), 2)  # two windows of the long session
+        self.assertEqual(requests.count("l2_batch_segmentation"), 1)  # three separate short sessions
+        self.assertEqual(requests[3:], ["l3_judgement"] * 48)
+        self.assertEqual(len(judged), 48)
+        self.assertTrue(all("/decision/" in uid for uid in judged))
+        design = report["sampling"]["episodes"]
+        self.assertEqual((design["unit"], design["limit"]), ("decision_point", 555))
+
+    def test_partial_decision_failure_keeps_successful_sibling_and_resumes(self):
+        args = ("--max-decisions", "2", "--session-id", "fixture-1", "--continue-on-error")
+        _, report, judged = self.evaluate("partial-decision", 2, *args, merge_arc=True, fail_cutoff=2)
+        arc = "fixture:fixture-1:1"
+        self.assertEqual(judged, {f"{arc}/decision/1"})
+        self.assertEqual(report["execution_status"], "partial")
+        failed, = report["failed_episodes"]
+        self.assertEqual((failed["ep_uid"], failed["source_ep_uid"], failed["decision_cutoff"]),
+                         (f"{arc}/decision/2", arc, 2))
+        coverage = report["coverage"]["execution"]
+        self.assertEqual([coverage[f"l3_{key}_episodes"] for key in ("selected", "completed", "failed")], [2, 1, 1])
+        self.assertTrue(report["coverage"]["execution_degraded"])
+        requests, resumed, both = self.evaluate("partial-decision", 2, *args, merge_arc=True)
+        self.assertEqual(both, {f"{arc}/decision/1", f"{arc}/decision/2"})
+        self.assertEqual(requests, ["l3_judgement"])
+        self.assertEqual(resumed["execution_status"], "completed")
+
+    def test_decision_mode_records_weight_and_retains_canonical_candidate_id(self):
+        _, report, chosen = self.evaluate("one-point", 2, "--max-decisions", "1", "--session-id", "fixture-1",
+                                          merge_arc=True)
+        output = self.root / "one-point"
+        source = json.loads((output / "l2_episodes.jsonl").read_text())["episodes"][0]
+        result, = json.loads((output / "l3_judgements.jsonl").read_text())["episodes"]
+        candidate, = [q for q in source["candidate_checks"] if max(q["event_turn_indices"]) == result["decision_cutoff"]]
+        self.assertEqual(chosen, {result["ep_uid"]})
+        self.assertEqual(result["source_ep_uid"], source["ep_uid"])
+        self.assertEqual(result["checks"][0]["candidate_id"], candidate["candidate_id"])
+        self.assertEqual(result["inclusion_weight"], 2)
+        self.assertEqual(result["conditional_inclusion_probability"], 0.5)
+        self.assertEqual(report["execution_status"], "completed")
+        self.assertEqual(report["coverage"]["execution"]["l3_failed_episodes"], 0)
 
     def test_continue_on_error_retains_other_arc_and_reports_execution_gap(self):
         _, report, judged = self.evaluate("partial", 2, "--full", "--session-id", "fixture-1",

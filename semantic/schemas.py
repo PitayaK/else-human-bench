@@ -1,6 +1,7 @@
 """Canonical schemas, taxonomy metadata, and deterministic validators for L2 & L3."""
 from __future__ import annotations
 
+from copy import deepcopy
 import re
 
 STAGES = ("S0", "S1", "S2", "S3", "S4")
@@ -158,6 +159,13 @@ L3_RESPONSE_SCHEMA = {
     "required": ["checks"],
     "additionalProperties": False,
 }
+
+_L3_CANDIDATE_FIELDS = ("check_id", "event_type", "target")
+L3_WIRE_RESPONSE_SCHEMA = deepcopy(L3_RESPONSE_SCHEMA)
+_wire_check = L3_WIRE_RESPONSE_SCHEMA["properties"]["checks"]["items"]
+for _field in _L3_CANDIDATE_FIELDS:
+    del _wire_check["properties"][_field]
+    _wire_check["required"].remove(_field)
 
 L2_BATCH_RESPONSE_SCHEMA = {
     "type": "object",
@@ -328,6 +336,25 @@ def validate_l2_session(episodes: list[dict], total_turns: int) -> list[str]:
     if covered != list(range(1, total_turns + 1)):
         errors.append(f"Session coverage mismatch: covered {len(covered)} turns vs expected {total_turns}.")
     return errors
+
+
+def hydrate_l3_response(payload: dict, allowed_candidates: list[dict]) -> dict:
+    """Fill omitted fields from this item's manifest while preserving supplied values for validation."""
+    hydrated = deepcopy(payload)
+    if not isinstance(hydrated, dict) or not isinstance(hydrated.get("checks"), list):
+        return hydrated
+    expected = {
+        candidate["candidate_id"]: candidate for candidate in allowed_candidates
+        if isinstance(candidate.get("candidate_id"), str) and candidate["candidate_id"]
+    }
+    for row in hydrated["checks"]:
+        if not isinstance(row, dict):
+            continue
+        candidate_id = row.get("candidate_id")
+        if isinstance(candidate_id, str) and candidate_id in expected:
+            for field in _L3_CANDIDATE_FIELDS:
+                row.setdefault(field, expected[candidate_id][field])
+    return hydrated
 
 
 def validate_l3_output(

@@ -196,7 +196,7 @@ def _execution_count(execution: dict, key: str, sampled_count: int | None) -> in
     return count
 
 
-def _coverage_gates(coverage: dict) -> tuple[bool, bool]:
+def _coverage_gates(coverage: dict, sampling_design_version: int | None) -> tuple[bool, bool]:
     snapshot = coverage["full_snapshot_gap_stats"]
     evidence_ratio = coverage["evidence_gap_ratio"]
     if snapshot is not None:
@@ -210,8 +210,14 @@ def _coverage_gates(coverage: dict) -> tuple[bool, bool]:
     _ordered(tuple(sampling[name] for name in
                    ("completed_sessions", "sampled_sessions", "total_scorable_sessions")), "L2 sampling")
     episodes = sampling["episodes"]
+    unit = episodes.get("unit")
+    if unit is None and (sampling_design_version == 4 or "limit" in episodes):
+        raise ValueError("Missing required field at coverage.sampling.episodes.unit")
+    if unit == "decision_point" and sampling_design_version != 4:
+        raise ValueError("Decision points require sampling design v4 at coverage.sampling.episodes.unit")
     _ordered(tuple(episodes[name] for name in
                    ("completed_episodes", "selected_episodes", "eligible_episodes")), "L3 sampling")
+    _ordered((episodes["selected_episodes"], episodes.get("limit")), "coverage.sampling.episodes.limit")
 
     execution = coverage["execution"]
     failure_ratios = []
@@ -252,7 +258,8 @@ def validate_research_submission(payload: Any) -> None:
         if count > profile["event_type_counts"][event]:
             raise ValueError(f"Inconsistent event and arc counts at event_arc_counts.{event}")
 
-    capture_degraded, execution_degraded = _coverage_gates(profile["coverage"])
+    sampling_design_version = payload["submission_meta"]["bench_versions"].get("sampling_design_version")
+    capture_degraded, execution_degraded = _coverage_gates(profile["coverage"], sampling_design_version)
     checks = profile["checks"]
     credits = []
     blind_spots = []

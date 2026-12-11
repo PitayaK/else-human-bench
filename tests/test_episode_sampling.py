@@ -4,11 +4,11 @@ import unittest
 
 from scripts.build_report import render_html
 from semantic.context_builder import SessionView
-from semantic.sampler import plan_episode_sample, plan_semantic_sample
+from semantic.sampler import DEFAULT_MAX_DECISIONS, plan_decision_sample, plan_episode_sample, plan_semantic_sample
 from semantic.scoring import aggregate_scores, render_profile_markdown
 from semantic.submission import audit_submission_privacy, build_anonymous_submission
 from tests.test_sampler_and_weighting import _make_session
-from semantic.schemas import CHECKS
+from semantic.schemas import CHECKS, EVENT_TO_CHECKS
 
 
 def arc_population(specifications):
@@ -33,8 +33,8 @@ def scored_rows(check_ids, verdict="STRONG"):
 
 class EpisodeSamplingTests(unittest.TestCase):
     def test_session_boundary_and_census(self):
-        population = [_make_session("test", str(i)) for i in range(101)]
-        for size, expected in [(99, 99), (100, 100), (101, 100)]:
+        population = [_make_session("test", str(i)) for i in range(141)]
+        for size, expected in [(139, 139), (140, 140), (141, 140)]:
             plan = plan_semantic_sample(population[:size])
             self.assertEqual(len(plan.selected_sessions), expected)
             self.assertNotIn("estimated_ci95_pp", plan.metadata)
@@ -52,6 +52,47 @@ class EpisodeSamplingTests(unittest.TestCase):
         self.assertAlmostEqual(sum(capped.episode_weights.values()), 501)
         full = plan_episode_sample(pairs, max_episodes=500, force_full=True)
         self.assertEqual(full.episode_weights, plan.episode_weights)
+        self.assertEqual(capped.metadata["unit"], "work_arc")
+        self.assertEqual(capped.metadata["limit"], 500)
+        self.assertIsNone(full.metadata["limit"])
+
+    def test_default_decision_cap_and_same_turn_candidates_are_atomic(self):
+        pairs = arc_population([["framing_request"]] * 600)
+        plan = plan_decision_sample(pairs)
+        self.assertEqual(len(plan.selected_ids), 555)
+        self.assertEqual(plan.metadata["limit"], DEFAULT_MAX_DECISIONS)
+        self.assertEqual(plan.metadata["unit"], "decision_point")
+        self.assertEqual(plan.metadata["question_coverage"]["D1-C1"], {"eligible": 600, "selected": 555})
+        self.assertEqual(plan.metadata["question_coverage"]["D1-C2"], {"eligible": 600, "selected": 555})
+
+    def test_two_cutoffs_in_one_arc_have_separate_weights_and_positive_support(self):
+        pairs = arc_population([["framing_request", "revision_feedback"]])
+        view, record = pairs[0]
+        episode = record["episodes"][0]
+        episode["u_end"] = 2
+        episode["events"][1]["turn_indices"] = [2]
+        all_points = plan_decision_sample(pairs, session_weights={view.target_key: 2.5})
+        self.assertEqual(all_points.selected_points, {episode["ep_uid"]: {1, 2}})
+        self.assertEqual(set(all_points.episode_weights.values()), {2.5})
+        sampled = plan_decision_sample(pairs, max_decisions=1, session_weights={view.target_key: 2.5})
+        self.assertEqual(len(sampled.selected_ids), 1)
+        self.assertEqual(list(sampled.episode_weights.values()), [5.0])
+        self.assertEqual(sampled.metadata["strata"][0]["probability"], 0.5)
+        self.assertEqual(sampled.metadata["eligible_episodes"], 2)
+
+    def test_decision_sampling_covers_twelve_question_leaves_within_caps(self):
+        pairs = arc_population([[event] for event in EVENT_TO_CHECKS for _ in range(80)]
+                               + [list(EVENT_TO_CHECKS)] * 12)
+        plan = plan_decision_sample(pairs, max_decisions=300)
+        repeat = plan_decision_sample(reversed(pairs), max_decisions=300)
+        self.assertEqual(plan.selected_ids, repeat.selected_ids)
+        self.assertEqual(plan.episode_weights, repeat.episode_weights)
+        self.assertEqual(len(plan.selected_ids), 300)
+        self.assertEqual({cell["cell"][1] for cell in plan.metadata["strata"]}, set(CHECKS))
+        for cell in plan.metadata["strata"]:
+            self.assertGreaterEqual(cell["selected"], min(cell["population"], 8))
+            self.assertEqual(cell["probability"], cell["selected"] / cell["population"])
+        self.assertAlmostEqual(sum(plan.episode_weights.values()), len(pairs))
 
     def test_rare_dimensions_multidimension_and_actual_joint_weights(self):
         pairs = arc_population([["revision_feedback"]] * 600 + [["agent_drift_or_stall"]] * 8

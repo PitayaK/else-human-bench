@@ -26,6 +26,7 @@ from semantic.canary import build_canary_case_view, load_canary_suite
 from semantic.l3_judge import build_candidate_checks
 from semantic.llm_client import LLMError
 from semantic.subagent_bridge import (
+    _binding,
     _subscription_cli_ready,
     export_canary_pack,
     export_l2_shards,
@@ -236,13 +237,13 @@ class PreflightAndShardPackingTests(unittest.TestCase):
             _write_snapshot(snap, [_make_canonical_session("mock", str(i), [_make_turn(1, "建立登记卡")])
                                    for i in range(18)])
             common = ["--snapshot", str(snap), "--output", str(out), "--judge-model", "mock"]
-            for strict, counts in ((False, [5, 5, 5, 3]), (True, [1] * 18)):
+            for strict in (False, True):
                 options = ["--max-items-per-shard", "1"] if strict else []
                 with contextlib.redirect_stdout(io.StringIO()):
                     self.assertEqual(bridge_cli.main(["export-l2", *common, *options]), 0)
                 l2 = json.loads((out / "l2_manifest.json").read_text())
                 self.assertEqual(l2["cached_sessions"], 0)  # grouped checkpoints cannot satisfy 1:1
-                self.assertEqual([sh["item_count"] for sh in l2["shards"]], counts)
+                self.assertEqual([sh["item_count"] for sh in l2["shards"]], [1] * 18 if strict else [3] * 6)
                 for sh in l2["shards"]:
                     items = json.loads(Path(sh["input_path"]).read_text())["items"]
                     _receipt(sh, {it["item_id"]: _l2_reply(it) for it in items})
@@ -250,7 +251,7 @@ class PreflightAndShardPackingTests(unittest.TestCase):
                     self.assertEqual(bridge_cli.main(["import-l2-export-l3", *common]), 0)
                 l3 = json.loads((out / "l3_manifest.json").read_text())
                 self.assertEqual(l3["cached_episodes"], 0)
-                self.assertEqual([sh["item_count"] for sh in l3["shards"]], counts)
+                self.assertEqual([sh["item_count"] for sh in l3["shards"]], [1] * 18 if strict else [5, 5, 5, 3])
                 for sh in l3["shards"]:
                     items = json.loads(Path(sh["input_path"]).read_text())["items"]
                     self.assertEqual(len({it["target_key"] for it in items}), len(items))
@@ -277,6 +278,28 @@ class PreflightAndShardPackingTests(unittest.TestCase):
             self.assertEqual(oversized, ["mock:3::r0::w0"])
             with self.assertRaises(ValueError):
                 export_l2_shards(snap, out, judge_model="mock", max_items_per_shard=0)
+
+    def test_gui_only_groups_short_gap_free_sessions_and_retries_in_isolation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            snap, out = Path(tmp) / "snapshot", Path(tmp) / "eval"
+            sessions = [_make_canonical_session("mock", str(i), [_make_turn(1, "写使用说明")]) for i in range(3)]
+            sessions += [_make_canonical_session("mock", "long", [_make_turn(i, "补一条") for i in range(1, 8)]),
+                         _make_canonical_session("mock", "gap", [_make_turn(1, "放一条"),
+                                                 _make_turn(2, "", metadata_only=True), _make_turn(3, "再放一条")])]
+            _write_snapshot(snap, sessions)
+            stage = export_l2_shards(snap, out, judge_model="mock")
+            pooled, = [sh for sh in stage["shards"] if sh["item_count"] > 1]
+            items = json.loads(Path(pooled["input_path"]).read_text())["items"]
+            self.assertEqual({item["target_key"] for item in items}, {"mock:0", "mock:1", "mock:2"})
+            _receipt(pooled, {items[0]["item_id"]: _l2_reply(items[0])})
+            for sh in stage["shards"]:
+                if sh is pooled:
+                    continue
+                item, = json.loads(Path(sh["input_path"]).read_text())["items"]
+                _receipt(sh, {item["item_id"]: _l2_reply(item)})
+            retry = import_l2_and_export_l3(snap, out, judge_model="mock")
+            self.assertEqual([sh["item_count"] for sh in retry["retry_shards"]], [1, 1])
+            self.assertEqual({sh["item_ids"][0] for sh in retry["retry_shards"]}, {it["item_id"] for it in items[1:]})
 
 
 class SubagentBridgeEndToEndTests(unittest.TestCase):
@@ -371,10 +394,12 @@ class SubagentBridgeEndToEndTests(unittest.TestCase):
             self.assertEqual(report["composite"]["graduation_status"], "execution_degraded_unscored")
             self.assertIsNone(report["composite"]["final_score_pct"])
             self.assertFalse(report["sampling"]["filtered_run"])
-            self.assertEqual(report["sampling"]["sampling_design_version"], 2)
+            self.assertEqual(report["sampling"]["sampling_design_version"], 4)
+            self.assertEqual(report["sampling"]["episodes"]["unit"], "decision_point")
+            self.assertEqual(report["sampling"]["episodes"]["max_decisions"], 555)
             package = json.loads((out / "anonymous_submission.json").read_text())
             exported_coverage = package["capability_profile"]["coverage"]
-            self.assertEqual(package["submission_meta"]["bench_versions"]["sampling_design_version"], 2)
+            self.assertEqual(package["submission_meta"]["bench_versions"]["sampling_design_version"], 4)
             self.assertNotIn("sampling_design_version", exported_coverage["sampling"])
             self.assertEqual(exported_coverage["execution"], coverage)
             self.assertEqual(exported_coverage["execution_status"], "partial")
@@ -458,20 +483,109 @@ class SubagentBridgeEndToEndTests(unittest.TestCase):
             episode, = json.loads((out / "l2_episodes.jsonl").read_text())["episodes"]
             full_ids = {q["candidate_id"] for q in episode["candidate_checks"]}
             self.assertEqual(len(full_ids), 3)
-            for sh in stage["shards"]:
+            for index, sh in enumerate(stage["shards"]):
                 wire = Path(sh["input_path"]).read_text()
                 group, = json.loads(wire)["items"]
                 expected = [f"C{i + 1}" for i in range(len(group["candidates"]))]
                 self.assertEqual([c["candidate_id"] for c in group["candidates"]], expected)
                 self.assertTrue(all(uid not in wire for uid in full_ids))
-                _receipt(sh, {group["item_id"]: _l3_reply(group)})
+                prompt_file = Path(sh["worker_prompt_path"])
+                prompt = prompt_file.read_text()
+                for candidate in group["candidates"]:
+                    self.assertIn(f"- **{candidate['check_id']}（", prompt)
+                self.assertNotIn("- **D5-C2（", prompt)
+                self.assertIn("EXCLUDED_MODEL_ONLY", prompt)
+                reply = _l3_reply(group)
+                if index == 0:
+                    prompt_file.write_text(prompt + "extra unbound instructions")
+                    with self.assertRaisesRegex(ValueError, "worker rules were modified"):
+                        import_l3_and_score(snap, out, judge_model="test")
+                    prompt_file.write_text(prompt)
+                    for check in reply["checks"]:
+                        for field in ("check_id", "event_type", "target"):
+                            del check[field]
+                _receipt(sh, {group["item_id"]: reply})
             result = import_l3_and_score(snap, out, judge_model="test")
             self.assertEqual(result["status"], "completed")
-            judged, = json.loads((out / "l3_judgements.jsonl").read_text())["episodes"]
-            self.assertEqual({q["candidate_id"] for k in ("checks", "not_triggered", "excluded_model_only")
-                              for q in judged[k]}, full_ids)
+            judged = json.loads((out / "l3_judgements.jsonl").read_text())["episodes"]
+            self.assertEqual([point["decision_cutoff"] for point in judged], [1, 2])
+            self.assertEqual({point["source_ep_uid"] for point in judged}, {episode["ep_uid"]})
+            self.assertEqual({q["candidate_id"] for point in judged for k in ("checks", "not_triggered", "excluded_model_only")
+                              for q in point[k]}, full_ids)
 
-    def test_gui_decision_groups_hide_later_outcomes_and_partial_group_excludes_entire_arc(self):
+    def test_existing_full_rubric_shard_can_complete_after_upgrade(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            snap, out = Path(tmp) / "snap", Path(tmp) / "eval"
+            _write_snapshot(snap, [_make_canonical_session("mock", "case", [_make_turn(1, "起草样条")])])
+            l2, = export_l2_shards(snap, out, judge_model="test")["shards"]
+            item, = json.loads(Path(l2["input_path"]).read_text())["items"]
+            _receipt(l2, {item["item_id"]: _l2_reply(item)})
+            l2_path = out / "l2_manifest.json"
+            old_manifest = json.loads(l2_path.read_text())
+            del old_manifest["max_decisions"]
+            l2_path.write_text(json.dumps(old_manifest))
+            with patch("semantic.subagent_bridge._binding",
+                       side_effect=lambda *args, **kwargs: _binding(*args, compact=False)):
+                stage = import_l2_and_export_l3(snap, out, judge_model="test")
+            self.assertEqual(stage["sampling_meta"]["episodes"]["unit"], "work_arc")
+            legacy, = stage["shards"]
+            l3_path = out / "l3_manifest.json"
+            packet_path = Path(legacy["input_path"])
+            packet = json.loads(packet_path.read_text())
+            for entry in (stage, legacy, packet):
+                del entry["binding"]["selection_sha256"]
+            l3_path.write_text(json.dumps(stage))
+            packet_path.write_text(json.dumps(packet))
+            self.assertNotIn("worker_prompt_path", legacy)
+            group, = json.loads(Path(legacy["input_path"]).read_text())["items"]
+            incomplete = _l3_reply(group)
+            del incomplete["checks"][0]["target"]
+            _receipt(legacy, {group["item_id"]: incomplete})
+            self.assertEqual(import_l3_and_score(snap, out, judge_model="test")["status"], "needs_retry")
+            _receipt(legacy, {group["item_id"]: _l3_reply(group)})
+            self.assertEqual(import_l3_and_score(snap, out, judge_model="test")["status"], "completed")
+
+    def test_gui_capped_sample_keeps_weight_and_binding_through_readback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            snap, out = Path(tmp) / "snap", Path(tmp) / "eval"
+            _write_snapshot(snap, [_make_canonical_session("mock", "case", [_make_turn(1, "起草样条"),
+                                                                           _make_turn(2, "请保留方案二")])])
+            l2 = export_l2_shards(snap, out, judge_model="test", max_decisions=1)
+            sh, = l2["shards"]
+            item, = json.loads(Path(sh["input_path"]).read_text())["items"]
+            reply = _l2_reply(item)
+            reply["episodes"][0]["events"].append({"event_type": "decision_fork", "target": "方案二",
+                                                   "turn_indices": [2], "evidence_note": "选中方案"})
+            _receipt(sh, {item["item_id"]: reply})
+            first = import_l2_and_export_l3(snap, out, judge_model="test")
+            repeated = import_l2_and_export_l3(snap, out, judge_model="test")
+            self.assertEqual(first["binding"], repeated["binding"])
+            self.assertEqual(first["episode_weights"], repeated["episode_weights"])
+            self.assertEqual(first["ep_meta"], repeated["ep_meta"])
+            self.assertEqual(first["sampling_meta"]["episodes"]["eligible_episodes"], 2)
+            self.assertEqual(first["sampling_meta"]["episodes"]["selected_episodes"], 1)
+            unit_id, = repeated["episode_weights"]
+            self.assertEqual(repeated["episode_weights"][unit_id], 2.0)
+            sh, = repeated["shards"]
+            point, = json.loads(Path(sh["input_path"]).read_text())["items"]
+            self.assertEqual(point["item_id"], unit_id)
+            _receipt(sh, {point["item_id"]: _l3_reply(point)})
+            self.assertEqual(import_l2_and_export_l3(snap, out, judge_model="test")["binding"], first["binding"])
+            l3_path = out / "l3_manifest.json"
+            repeated["episode_weights"][unit_id] = 1.0
+            serialized = l3_path.read_text()
+            l3_path.write_text(json.dumps(repeated))
+            with self.assertRaisesRegex(ValueError, "does not match"):
+                import_l3_and_score(snap, out, judge_model="test")
+            l3_path.write_text(serialized)
+            result = import_l3_and_score(snap, out, judge_model="test")
+            self.assertEqual(result["status"], "completed")
+            record, = json.loads((out / "l3_judgements.jsonl").read_text())["episodes"]
+            self.assertEqual(record["ep_uid"], unit_id)
+            self.assertEqual(record["inclusion_weight"], 2.0)
+            self.assertEqual(record["conditional_inclusion_probability"], 0.5)
+
+    def test_gui_partial_decision_preserves_other_point_in_same_arc(self):
         with tempfile.TemporaryDirectory() as tmp:
             snap, out = Path(tmp) / "snap", Path(tmp) / "eval"
             _write_snapshot(snap, [_make_canonical_session("mock", "case", [
@@ -486,16 +600,25 @@ class SubagentBridgeEndToEndTests(unittest.TestCase):
                                  "turn_indices": [2], "evidence_note": "暂停"})
             _receipt(sh, {item["item_id"]: response})
             l3 = import_l2_and_export_l3(snap, out, judge_model="local")
-            self.assertEqual(l3["scorable_uncached_episodes"], 1)
+            self.assertEqual(l3["scorable_uncached_episodes"], 2)
             self.assertEqual(l3["decision_work_items"], 2)
             first, _ = l3["shards"]
             packet = json.loads(Path(first["input_path"]).read_text())
             self.assertNotIn("破损", json.dumps(packet, ensure_ascii=False))
             group, = packet["items"]
             _receipt(first, {group["item_id"]: _l3_reply(group)})
+            retry = import_l3_and_score(snap, out, judge_model="local")
+            self.assertEqual(retry["status"], "needs_retry")
+            self.assertEqual(retry["valid_episodes"], 1)
+            self.assertEqual(len(retry["retry_shards"]), 1)
+            Path(first["output_path"]).unlink()  # The validated decision survives loss of the worker receipt.
             final = import_l3_and_score(snap, out, judge_model="local", allow_partial=True)
+            self.assertEqual(final["execution_coverage"]["l3_completed_episodes"], 1)
             self.assertEqual(final["execution_coverage"]["l3_failed_episodes"], 1)
-            self.assertEqual(final["composite"]["total_valid_checks"], 0)
+            self.assertEqual(final["composite"]["total_valid_checks"], 2)
+            report = json.loads((out / "score_report.json").read_text())
+            failure, = report["failed_episodes"]
+            self.assertEqual(failure["decision_cutoff"], 2)
 
     def test_canary_export_score_and_sqlite_cache_hit(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -750,7 +873,7 @@ class SubagentBridgeEndToEndTests(unittest.TestCase):
             res_l3 = import_l2_and_export_l3(snap, odir, judge_model=model)
             self.assertEqual(res_l3["status"], "ready_for_l3")
             self.assertEqual(res_l3["complete_sessions"], 2)
-            self.assertEqual(res_l3["scorable_uncached_episodes"], 2)
+            self.assertEqual(res_l3["scorable_uncached_episodes"], 3)
 
             # Provide 1 broken L3 (invalid actor_attribution) + 1 valid L3 to verify L3 retry path
             for sp in res_l3["shards"]:

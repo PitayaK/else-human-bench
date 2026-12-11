@@ -37,7 +37,7 @@
             "scoring_version": {
               "enum": ["3.0"]
             },
-            "sampling_design_version": {"type": "integer", "enum": [1, 2]}
+            "sampling_design_version": {"type": "integer", "enum": [1, 2, 3, 4]}
           },
           "required": ["l1_revision", "metrics_revision", "l2_spec_version", "l3_rubric_version", "scoring_version"]
         },
@@ -820,6 +820,8 @@
                   "type": "object",
                   "additionalProperties": false,
                   "properties": {
+                    "unit": {"enum": ["work_arc", "decision_point"]},
+                    "limit": {"type": ["integer", "null"], "minimum": 1, "maximum": 9007199254740991},
                     "total_episodes": {"$ref": "#/definitions/nullableCount"},
                     "eligible_episodes": {"$ref": "#/definitions/nullableCount"},
                     "selected_episodes": {"$ref": "#/definitions/nullableCount"},

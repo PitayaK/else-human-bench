@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Run Two-stage semantic evaluation (L2 sessions + L3 episode sample + v3 scoring) on an L1 snapshot."""
+"""Run two-stage semantic evaluation on an L1 snapshot."""
 from __future__ import annotations
 
+import argparse
 import sys
 from pathlib import Path
 
@@ -14,7 +15,7 @@ from pipeline.redaction import redact_data, redact_text
 from semantic.canary import DEFAULT_CANARY_CACHE_PATH
 from semantic.model_router import resolve_routed_backends
 from semantic.pipeline import evaluate_snapshot
-from semantic.sampler import DEFAULT_MAX_EPISODES, DEFAULT_MAX_SESSIONS
+from semantic.sampler import DEFAULT_MAX_DECISIONS, DEFAULT_MAX_SESSIONS
 from semantic.submission import build_and_save_submission, render_submission_preview
 
 
@@ -58,9 +59,14 @@ def main(argv: list[str] | None = None) -> int:
         default=DEFAULT_MAX_SESSIONS,
         help=f"Max scorable L2 sessions, stratified by month and depth (default: {DEFAULT_MAX_SESSIONS}; L1/M always 100%% full)",
     )
-    parser.add_argument(
-        "--max-episodes", type=int, default=DEFAULT_MAX_EPISODES,
-        help="Limit eligible L3 episodes (default: all eligible episodes from L2)",
+    caps = parser.add_mutually_exclusive_group()
+    caps.add_argument(
+        "--max-decisions", type=int,
+        help=f"Limit eligible L3 decision points (default: {DEFAULT_MAX_DECISIONS})",
+    )
+    caps.add_argument(
+        "--max-episodes", type=int,
+        help="Use legacy L3 work-arc sampling with this limit",
     )
     parser.add_argument(
         "--full",
@@ -75,9 +81,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--seed", type=int, default=20261127, help="Reproducible seed for both stratified draws")
     parser.add_argument("--workers", type=int, default=12, help="Max adaptive concurrent workers (default: 12)")
     parser.add_argument(
-        "--batch",
-        action="store_true",
-        help="Opt-in short-session L2 batching (default: off); L3 decisions remain isolated",
+        "--batch", action=argparse.BooleanOptionalAction, default=True,
+        help="Batch eligible short L2 sessions (default: on); L3 decisions remain isolated",
     )
     parser.add_argument("--cache", type=Path, help="Path to SQLite checkpoint cache (defaults to <output>/semantic_cache.sqlite)")
     parser.add_argument("--max-retries", type=int, default=3, help="Max LLM/schema validation retries per call")
@@ -93,6 +98,7 @@ def main(argv: list[str] | None = None) -> int:
     if (
         args.max_sessions < 1
         or (args.max_episodes is not None and args.max_episodes < 1)
+        or (args.max_decisions is not None and args.max_decisions < 1)
         or (args.sample_stratified is not None and args.sample_stratified < 1)
     ):
         parser.error("sampling limits must be positive")
@@ -134,6 +140,7 @@ def main(argv: list[str] | None = None) -> int:
         limit=args.limit,
         max_sessions=args.max_sessions,
         max_episodes=args.max_episodes,
+        max_decisions=args.max_decisions,
         force_full=args.full,
         stratified_sample=args.sample_stratified,
         sample_seed=args.seed,

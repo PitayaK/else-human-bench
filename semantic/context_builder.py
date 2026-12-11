@@ -788,8 +788,15 @@ def render_decision_history(turns: list[tuple[str, TurnView]], *, cutoff: TurnVi
             seen[eid] = (inherited, machine)
         # Synthetic calibration rows encode replies in transcript order. A decision
         # must never see its own subsequent reply or the following human submission.
-        rendered.append(render_turn_block(t, role_tag=role, include_response=cutoff is None or
-                                           t.turn_index < cutoff.turn_index or t.as_of_submission))
+        include_response = cutoff is None or t.turn_index < cutoff.turn_index or t.as_of_submission
+        rendered.append(render_turn_block(t, role_tag=role, include_response=include_response))
+        # A later submission can inherit the exact machine block already printed
+        # at its source turn. Retain any change in bytes or receipt visibility.
+        if include_response and t.as_of_submission and t.evidence_status != "unscorable_evidence_gap":
+            direct = _render_machine_content(t)
+            if direct:
+                inherited, _ = seen.get(t.event_id, ("", ""))
+                seen[t.event_id] = (inherited, direct)
     return rendered
 
 

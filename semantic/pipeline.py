@@ -17,9 +17,18 @@ from .cache import SemanticCache
 from .concurrency import AdaptiveConcurrencyGate, is_rate_limit_error
 from .context_builder import SnapshotEvidence, SessionView, build_session_view, index_session_turns, load_snapshot_sessions
 from .l2_segmenter import get_cached_l2, pack_l2_work_units, segment_session, segment_sessions_batch
-from .l3_judge import judge_episode
+from .l3_judge import decision_point_id, judge_decision_point, judge_episode
 from .llm_client import LLMBackend
-from .sampler import DEFAULT_MAX_EPISODES, DEFAULT_MAX_SESSIONS, compute_snapshot_gap_stats, plan_episode_sample, plan_semantic_sample
+from .sampler import (
+    DEFAULT_MAX_DECISIONS,
+    DEFAULT_MAX_EPISODES,
+    DEFAULT_MAX_SESSIONS,
+    SAMPLING_DESIGN_VERSION,
+    compute_snapshot_gap_stats,
+    plan_decision_sample,
+    plan_episode_sample,
+    plan_semantic_sample,
+)
 from .scoring import CAPTURE_DEGRADED_GAP_RATIO, aggregate_scores, render_profile_markdown
 
 
@@ -92,9 +101,10 @@ def evaluate_session_views(
     cache: SemanticCache | None = None,
     workers: int = 1,
     max_episodes: int | None = DEFAULT_MAX_EPISODES,
+    max_decisions: int | None = None,
     force_full: bool = False,
     sample_salt: str = "default",
-    batch_mode: bool = False,
+    batch_mode: bool = True,
     max_retries: int = 3,
     m_summary: dict | None = None,
     capture_degraded_override: bool | None = None,
@@ -103,14 +113,19 @@ def evaluate_session_views(
     continue_on_error: bool = False,
     progress_cb=None,
 ) -> dict[str, Any]:
-    """Finish L2 before drawing any episodes; keep each selected L3 decision isolated."""
+    """Finish L2 before drawing any L3 units; keep decision evidence isolated."""
     if (l2_backend or backend) is None or (l3_backend or backend) is None:
         raise ValueError("Provide both evaluation backends")
+    if max_episodes is not None and max_decisions is not None:
+        raise ValueError("Specify only one of max_episodes and max_decisions")
+    if max_decisions is not None and max_decisions <= 0:
+        raise ValueError("max_decisions must be positive")
     start = time.monotonic()
     gate = AdaptiveConcurrencyGate(max(1, workers))
     l2 = _MeteredBackend(l2_backend or backend, gate)
     l3 = _MeteredBackend(l3_backend or backend, gate)
     meta = dict(sampling_meta or {})
+    meta.setdefault("sampling_design_version", SAMPLING_DESIGN_VERSION)
     meta.setdefault("sampled_sessions", len(session_views))
     meta.setdefault("filtered_run", False)
     completed = {}
@@ -136,7 +151,7 @@ def evaluate_session_views(
             except Exception as exc:
                 if not continue_on_error:
                     raise
-                # An opt-in batch can fail for just one session; preserve successful siblings.
+                # A batch can fail for just one session; preserve successful siblings.
                 for view in unit:
                     error = exc
                     if len(unit) > 1:
@@ -152,17 +167,33 @@ def evaluate_session_views(
         pairs = [(v, {**completed[v.target_key], "session_inclusion_probability":
                       1.0 / session_weights[v.target_key] if session_weights is not None else 1.0})
                  for v in session_views if v.target_key in completed]
-        plan = plan_episode_sample(pairs, max_episodes=max_episodes, salt=sample_salt,
-                                   force_full=force_full, session_weights=session_weights)
+        if force_full or max_episodes is not None:
+            plan = plan_episode_sample(pairs, max_episodes=max_episodes, salt=sample_salt,
+                                       force_full=force_full, session_weights=session_weights)
+            selected = [(v, ep, None) for v, rec in pairs for ep in rec["episodes"]
+                        if ep["ep_uid"] in plan.selected_ids]
+        else:
+            limit = DEFAULT_MAX_DECISIONS if max_decisions is None else max_decisions
+            plan = plan_decision_sample(pairs, max_decisions=limit, salt=sample_salt, session_weights=session_weights)
+            selected = [(v, ep, cutoff) for v, rec in pairs for ep in rec["episodes"]
+                        for cutoff in sorted(plan.selected_points.get(ep["ep_uid"], ()))]
         meta["episodes"] = plan.metadata
         meta["weighted"] = bool(meta.get("session_weighted") or plan.metadata["weighted"])
-        selected = [(v, ep) for v, rec in pairs for ep in rec["episodes"] if ep["ep_uid"] in plan.selected_ids]
-        jobs = {pool.submit(judge_episode, v, ep, l3, **options): (v, ep) for v, ep in selected}
+        jobs = {}
+        selected_by_session = {v.target_key: [] for v, _ in pairs}
+        for view, ep, cutoff in selected:
+            if cutoff is None:
+                uid = ep["ep_uid"]
+                job = pool.submit(judge_episode, view, ep, l3, **options)
+            else:
+                uid = decision_point_id(ep["ep_uid"], cutoff)
+                job = pool.submit(judge_decision_point, view, ep, cutoff, l3, **options)
+            jobs[job] = (view, ep, cutoff, uid)
+            selected_by_session[view.target_key].append(uid)
         judged = {}
         failed_episodes = []
         for job in as_completed(jobs):
-            view, ep = jobs[job]
-            uid = ep["ep_uid"]
+            view, ep, cutoff, uid = jobs[job]
             try:
                 first_weight = session_weights[view.target_key] if session_weights is not None else 1.0
                 joint_weight = plan.episode_weights[uid]
@@ -172,7 +203,10 @@ def evaluate_session_views(
             except Exception as exc:
                 if not continue_on_error:
                     raise
-                failed_episodes.append({"ep_uid": uid, "session_key": view.session_key, "error": redact_text(str(exc))})
+                failure = {"ep_uid": uid, "session_key": view.session_key, "error": redact_text(str(exc))}
+                if cutoff is not None:
+                    failure.update(source_ep_uid=ep["ep_uid"], decision_cutoff=cutoff)
+                failed_episodes.append(failure)
             if progress_cb:
                 progress_cb(len(judged) + len(failed_episodes), len(selected), "[L3]")
 
@@ -180,8 +214,8 @@ def evaluate_session_views(
     l3_list = [{
         "session_key": v.session_key, "source_blind_spots": v.source_blind_spots,
         "snapshot_manifest_sha256": manifest_sha256, "l3_rubric_version": L3_RUBRIC_VERSION,
-        "episodes": [judged[ep["ep_uid"]] for ep in rec["episodes"] if ep["ep_uid"] in judged],
-    } for v, rec in pairs]
+        "episodes": [judged[uid] for uid in selected_by_session[v.target_key] if uid in judged],
+    } for v, _ in pairs]
     meta["completed_sessions"] = len(pairs)
     meta["episodes"]["completed_episodes"] = len(judged)
     affected = {tuple(f["session_key"]) for f in failures + failed_episodes}
@@ -229,11 +263,12 @@ def evaluate_snapshot(
     limit: int | None = None,
     max_sessions: int | None = DEFAULT_MAX_SESSIONS,
     max_episodes: int | None = DEFAULT_MAX_EPISODES,
+    max_decisions: int | None = None,
     force_full: bool = False,
     stratified_sample: int | None = None,
     sample_seed: int = 20261127,
     workers: int = 12,
-    batch_mode: bool = False,
+    batch_mode: bool = True,
     cache_path: Path | str | None = None,
     max_retries: int = 3,
     continue_on_error: bool = False,
@@ -323,7 +358,8 @@ def evaluate_snapshot(
             routing_meta=routing_meta,
             manifest_sha256=manifest_sha,
             cache=cache,
-            workers=workers, max_episodes=max_episodes, force_full=force_full, sample_salt=eff_salt,
+            workers=workers, max_episodes=max_episodes, max_decisions=max_decisions,
+            force_full=force_full, sample_salt=eff_salt,
             batch_mode=batch_mode,
             max_retries=max_retries,
             m_summary=card_summary,

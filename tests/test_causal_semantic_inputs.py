@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 from parsers.common import finish_step, make_step
-from semantic.context_builder import _summarize_steps, build_session_view, load_snapshot_sessions
+from semantic.context_builder import _summarize_steps, build_session_view, load_snapshot_sessions, render_decision_history
 from semantic.l2_segmenter import _render_window_prompt
 from semantic.l3_judge import _render_episode_prompt, group_candidates_by_decision
 from semantic.schemas import validate_l2_window
@@ -29,6 +29,15 @@ def episode(first, last, **fields):
 
 
 class CausalEvidenceTests(unittest.TestCase):
+    def test_exact_source_receipt_is_not_repeated_in_later_branch_evidence(self):
+        step = {"tool_name": "exec_command", "command": "pytest fixture_initial", "outcome": "success",
+                "timestamp": ts(0), "ended_at": ts(1), "result_visible_at": ts(1)}
+        src = session([turn("first", 2, "Continue", steps=[step]), turn("decision", 3, "Release")])
+        view = build_session_view([src], src)
+        prompt = "\n".join(render_decision_history([("TURN", t) for t in view.turns], cutoff=view.turns[-1]))
+        self.assertEqual(prompt.count("pytest fixture_initial"), 1)
+        self.assertIn("receipt_visibility=ui_confirmed", prompt)
+
     def test_each_decision_sees_only_tool_receipts_and_human_statements_available_then(self):
         step = make_step("exec_command", {"cmd": "pytest tests/test_counts.py"}, ts(1), "/tmp", "check")
         step.update(outcome="success", ended_at=ts(6), result_visible_at=ts(6))

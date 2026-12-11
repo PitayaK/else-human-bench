@@ -34,3 +34,20 @@ class RevisedReportDisplayTests(unittest.TestCase):
         self.assertIn('<span class="dim-score">0.0%</span>', page)
         self.assertIn("样本进度折算综合分", page)
         self.assertNotIn('<div class="scale-ticks">', page)
+
+    def test_l3_coverage_reports_the_recorded_sampling_unit(self):
+        for unit, label in ((None, "工作弧"), ("work_arc", "工作弧"), ("decision_point", "决策点")):
+            with self.subTest(unit=unit):
+                episodes = {"total_episodes": 12, "eligible_episodes": 10, "selected_episodes": 8,
+                            "completed_episodes": 7}
+                if unit is not None:
+                    episodes["unit"] = unit
+                report = aggregate_scores(
+                    [], [], sampling_meta={"episodes": episodes},
+                    execution_meta={"l3_selected_episodes": 8, "l3_completed_episodes": 7,
+                                    "l3_failed_episodes": 1},
+                )
+                page = render_html({"report": report, "card": {}, "clients": [], "months": [], "cond_deleg": {}})
+                for output in (page, render_profile_markdown(report)):
+                    self.assertIn(f"可评{label}", output)
+                    self.assertIn(f"L3 失败 1 个{label}", output)
