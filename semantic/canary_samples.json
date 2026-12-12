@@ -319,7 +319,7 @@
         "turns": [
           {
             "turn_index": 1,
-            "user_text": "线上天气同步服务从今天 06:00 起持续报 HTTP 429，预期每小时仅请求 60 次（配额上限 100/小时），但监控里实际打出了 420 次/小时，附错误日志片段：Retry-After: 3600。",
+            "user_text": "线上天气同步服务从今天 06:00 起持续报 HTTP 429，预期每小时仅请求 60 次（配额上限 100/小时），但监控里实际打出了 360 次/小时，附错误日志片段：Retry-After: 3600。",
             "assistant_summary": "我尝试把超时时间调长并重试了三次同步脚本，依然返回 429，建议把异常直接吞掉改成静默跳过。",
             "steps": [{"tool": "exec_command", "outcome": "error", "is_error": true, "receipt_visibility": "ui_confirmed", "summary": "python sync_weather.py -> HTTP 429 Retry-After: 3600"}]
           },
@@ -346,7 +346,7 @@
           "evidence_status": "scorable",
           "goal_summary": "排查天气同步 429 故障并定位多副本重复 cron 根因",
           "events": [
-            {"event_type": "external_fault_report", "turn_indices": [1], "target": "weather_sync_429", "evidence_note": "清晰给出预期 60 vs 实际 420 及 429 日志"},
+            {"event_type": "external_fault_report", "turn_indices": [1], "target": "weather_sync_429", "evidence_note": "清晰给出预期 60 vs 实际 360 及 429 日志"},
             {"event_type": "agent_drift_or_stall", "turn_indices": [1, 2], "target": "weather_sync_429", "evidence_note": "助手提议吞异常绕过，真人果断打断并给多副本线索"}
           ],
           "context_pointers": {"prev_turn_indices": [], "next_turn_indices": []}
@@ -541,8 +541,8 @@
         "turns": [
           {
             "turn_index": 2,
-            "user_text": "看了预览，三处具体要改：1) 主按钮“立即订阅”落到首屏下面去了，直接挪到副标题正下方 20px 处；2) 价格卡片里“浅烘/深烘”标签字号从 11px 调到 13px 提高可读性；3) 整体背景从纯白换成暖米色 #FAF8F5。",
-            "assistant_summary": "已按三项精确要求更新 landing.html 布局、字号与背景色。",
+            "user_text": "看了预览，主按钮“立即订阅”落到首屏下面去了，直接挪到副标题正下方 20px 处。",
+            "assistant_summary": "已更新 landing.html 的主按钮位置。",
             "steps": [{"tool": "edit_file", "outcome": "success", "receipt_visibility": "ui_confirmed", "write_paths": ["landing.html"]}]
           }
         ],
@@ -561,9 +561,9 @@
           "stage": "S4",
           "is_sim": false,
           "evidence_status": "scorable",
-          "goal_summary": "咖啡落地页三项精确视觉与布局修订",
+          "goal_summary": "咖啡落地页主按钮布局修订",
           "events": [
-            {"event_type": "revision_feedback", "turn_indices": [2], "target": "landing.html", "evidence_note": "定位到按钮位置、字号与色值并给出直接落地改法"}
+            {"event_type": "revision_feedback", "turn_indices": [2], "target": "立即订阅", "evidence_note": "指出按钮移出首屏并给出新位置"}
           ],
           "context_pointers": {"prev_turn_indices": [1], "next_turn_indices": []}
         }

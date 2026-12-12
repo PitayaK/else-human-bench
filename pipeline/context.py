@@ -43,6 +43,16 @@ def _branch_steps(turn):
     return [s for s in turn.get("steps", []) if not s.get("counting_only_branch")]
 
 
+def submission_time(turn):
+    """A queued message can reach the agent after the human already chose."""
+    submitted, delivered = turn.get("submitted_at"), turn.get("timestamp")
+    if not submitted or submitted == delivered or not delivered:
+        return delivered
+    if datetime.fromisoformat(submitted.replace("Z", "+00:00")) <= datetime.fromisoformat(delivered.replace("Z", "+00:00")):
+        return submitted
+    return delivered
+
+
 def _view(turn):
     return {k: v for k, v in turn.items()
             if k in {"user_text", "user_message_id", "parent_message_id", "parent_status", "answer_parts",
@@ -50,7 +60,8 @@ def _view(turn):
                      "image_count", "attached_files", "source_locator", "text_status", "tool_history_status",
                      "assistant_visibility", "user_text_status", "assistant_text_status", "completion_evidence",
                      "user_input_kind", "attachment_count", "document_count", "delegated_predecessor",
-                     "possible_text_sources", "human_gates", "context_before_messages", "context_before_anchor"}}
+                     "possible_text_sources", "human_gates", "context_before_messages", "context_before_anchor",
+                     "submitted_at", "user_skill_invocations", "text_observed"}}
 
 
 def remember_view(owner, observed):
@@ -89,6 +100,9 @@ def branch_context(sessions, client, session_id, event_id, *, through_message_id
         alternate = source.get("alternate_views", {}).get(entry.get("view_id"))
         row = dict(alternate) if alternate is not None else {**_view(source), "steps": _branch_steps(source)}
         row["event_id"] = event
+        # Previous snapshots may still timestamp a queued input at delivery.
+        if row.get("submitted_at"):
+            row["timestamp"] = submission_time(row)
         rows.append(row)
         if event == event_id:
             break
@@ -111,6 +125,13 @@ def branch_context(sessions, client, session_id, event_id, *, through_message_id
     before = decision_time if at_submission else None
     while index >= 0:
         row = rows[index]
+        # A queued request can be delivered behind a later human submission.
+        # Stop at a contradictory parent rather than using its future text.
+        if (selected and at_submission and decision_time and row.get("timestamp") and
+                datetime.fromisoformat(row["timestamp"].replace("Z", "+00:00")) >
+                datetime.fromisoformat(decision_time.replace("Z", "+00:00"))):
+            selected[-1].update(context_status="unresolved_parent", context_gap_reason="parent_submitted_later")
+            break
         selected.append(_at_time(_through(row, cutoff), before,
                                  include_execution_evidence=include_execution_evidence,
                                  require_receipt_time=at_submission))

@@ -23,7 +23,7 @@ from semantic.l3_judge import (
     judge_session,
     plan_l3_work_units,
 )
-from semantic.llm_client import LLMBackend, LLMCallResult, LLMError
+from semantic.llm_client import LLMBackend, LLMCallResult, LLMError, NonRetryableLLMError
 from semantic.pipeline import evaluate_session_views
 from semantic.schemas import validate_l2_batch, validate_l3_batch
 
@@ -190,6 +190,52 @@ class BatchValidatorTests(unittest.TestCase):
 
 
 class L2AndL3BatchingAndFallbackTests(unittest.TestCase):
+    def test_no_batch_comparison_is_separate_from_default_cache_in_both_directions(self):
+        views = [_make_short_view("a", 1), _make_short_view("b", 1)]
+
+        def handler(name, prompt):
+            episodes = [{"u_start": 1, "u_end": 1, "stage": "S1", "is_sim": False,
+                         "goal_summary": name, "events": []}]
+            if name == "l2_batch_segmentation":
+                return {"sessions": [{"session_key": v.target_key, "episodes": episodes} for v in views]}
+            return {"episodes": episodes}
+
+        be = BatchStubBackend("synthetic", handler)
+        with tempfile.TemporaryDirectory() as tmp, SemanticCache(Path(tmp) / "cache.sqlite") as cache:
+            for batched in (True, False, True, False):
+                result = evaluate_session_views(views, be, batch_mode=batched, cache=cache)
+                expected = "l2_batch_segmentation" if batched else "l2_segmentation"
+                self.assertEqual([s["episodes"][0]["goal_summary"] for s in result["l2_sessions"]], [expected] * 2)
+        self.assertEqual([name for name, _ in be.calls], ["l2_batch_segmentation", "l2_segmentation", "l2_segmentation"])
+
+    def test_partial_fallback_honours_retry_limit_and_preserves_successful_siblings_without_cache(self):
+        views = [_make_short_view(f"s{i}", 1) for i in range(3)]
+
+        def handler(name, prompt):
+            if name == "l2_batch_segmentation" or "session_id=s1," in prompt:
+                return {"episodes": []}
+            return {"episodes": [{"u_start": 1, "u_end": 1, "stage": "S1", "is_sim": False,
+                                   "goal_summary": "review", "events": []}]}
+
+        for batched in (True, False):
+            be = BatchStubBackend("synthetic", handler)
+            bundle = evaluate_session_views(views, be, batch_mode=batched, max_retries=1, continue_on_error=True)
+            self.assertEqual(len(be.calls), 3 + int(batched))
+            self.assertEqual([r["session_key"][1] for r in bundle["l2_sessions"]], ["s0", "s2"])
+            self.assertEqual([r["session_key"][1] for r in bundle["failed_sessions"]], ["s1"])
+            self.assertEqual(bundle["score_report"]["performance"]["l2_batch_fallbacks"], int(batched))
+            self.assertEqual(bundle["score_report"]["coverage"]["execution"]["l2_failed_sessions"], 1)
+
+    def test_nonretryable_auth_failure_does_not_fan_out_into_single_requests(self):
+        def handler(name, prompt):
+            raise NonRetryableLLMError("offline fixture: login required")
+
+        be = BatchStubBackend("synthetic", handler)
+        views = [_make_short_view("a", 1), _make_short_view("b", 1)]
+        result = evaluate_session_views(views, be, continue_on_error=True)
+        self.assertEqual([name for name, _ in be.calls], ["l2_batch_segmentation"])
+        self.assertEqual(len(result["failed_sessions"]), 2)
+
     def test_l2_short_batch_decomposes_to_per_session_cache_and_reuses_in_unbatched_mode(self) -> None:
         views = [_make_short_view(f"s{i}", turns_n=2) for i in range(3)]
         units = pack_l2_work_units(views)

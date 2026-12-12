@@ -21,6 +21,82 @@ from tests.test_metrics import HOME, session, step, ts, turn
 
 
 class PreL2Fixes(unittest.TestCase):
+    def test_legacy_metadata_flag_survives_the_branch_view(self):
+        from semantic.context_builder import build_session_view
+        source = fixture("mixed", ["", "keep the visible request"])
+        source["turns"][0]["text_observed"] = False
+        rows, _ = cleaned(source)
+        view = build_session_view(rows, rows[0])
+        self.assertEqual([turn.evidence_status for turn in view.turns],
+                         ["unscorable_evidence_gap", "scorable"])
+
+    def test_later_human_input_cannot_enter_a_queued_submission(self):
+        from semantic.context_builder import build_session_view
+        from semantic.l3_judge import _render_episode_prompt
+        source = fixture("queue", ["later clarification", "publish"])
+        source["turns"][1]["submitted_at"] = "2026-02-01T12:59:59+00:00"
+        rows, _ = cleaned(source)
+        view = build_session_view(rows, rows[0])
+        arc = {"ep_uid":"test:arc", "u_start":1, "u_end":2, "stage":"S4"}
+        prompt, _ = _render_episode_prompt(view, arc, [])
+        self.assertIn("publish", prompt)
+        self.assertNotIn("later clarification", prompt)
+
+    def test_server_queue_does_not_move_a_decision_past_the_result(self):
+        from parsers import kimi_code
+        from semantic.context_builder import build_session_view
+        from semantic.l2_segmenter import _render_window_prompt
+        from semantic.l3_judge import _render_episode_prompt
+        from tests.test_kimi_alternate import TS, payload, write
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            write(home / ".kimi-code/server/events/session_x.jsonl", [
+                {"kind": "journal_header", "version": 1, "epoch": "epoch1", "created_at": TS},
+                payload(1, "turn.started", prompt="check", origin={"kind":"user"}, turnId=1),
+                payload(2, "tool.call.started", name="Bash", args={"command":"pytest test_pending.py"},
+                        toolCallId="check", turnId=1),
+                payload(3, "prompt.submitted", promptId="release"),
+                payload(4, "tool.result", output="passed", toolCallId="check"),
+                payload(5, "turn.started", prompt="release", origin={"kind":"user"}, turnId=2, promptId="release"),
+                payload(6, "turn.started", prompt="what happened?", origin={"kind":"user"}, turnId=3),
+            ])
+            source, = kimi_code.parse(home, {})
+            rows, _ = cleaned(source)
+        view = build_session_view(rows, rows[0])
+        arc = {"ep_uid":"test:arc", "u_start":1, "u_end":2, "stage":"S4"}
+        for prompt in (_render_window_prompt(view, view.turns[:2]), _render_episode_prompt(view, arc, [])[0]):
+            self.assertNotIn("TEST[ok]", prompt)
+            self.assertIn("pending_at_turn_time", prompt)
+        self.assertIn("TEST[ok]", _render_episode_prompt(view, dict(arc, u_end=3), [])[0])
+        self.assertEqual(rows[0]["turns"][1]["timestamp"], kimi_code.utc(TS + 3))
+        self.assertEqual(rows[0]["turns"][1]["delivered_at"], kimi_code.utc(TS + 5))
+        # A snapshot created before normalization still carries submitted_at.
+        legacy = rows[0]["turns"][1]
+        legacy["timestamp"] = legacy.pop("delivered_at")
+        older_view = build_session_view(rows, rows[0])
+        self.assertNotIn("TEST[ok]", _render_episode_prompt(older_view, arc, [])[0])
+
+    def test_user_selected_kimi_skill_survives_the_real_branch_projection(self):
+        from semantic.context_builder import build_session_view
+        from semantic.l2_segmenter import _render_window_prompt
+        from semantic.l3_judge import _render_episode_prompt
+        from tests.test_claude_kimi import wire
+        origin = dict(kind="skill_activation", trigger="user-slash",
+                      clientMetadata=[{"display_text":"apply it"}])
+        source = parse_kimi(Path("sample"), Path("wire.jsonl"), {}, state={}, events=[
+            wire("turn.prompt", 1, origin=dict(origin, skillName="style-check", skillSource="user"),
+                 input="expanded instructions"),
+            wire("turn.prompt", 2, origin=dict(origin, skillName="help", skillSource="builtin"),
+                 input="expanded help"),
+        ])
+        rows, _ = cleaned(source)
+        view = build_session_view(rows, rows[0])
+        arc = {"ep_uid":"test:arc", "u_start":1, "u_end":2, "stage":"S4"}
+        for prompt in (_render_window_prompt(view, view.turns), _render_episode_prompt(view, arc, [])[0]):
+            self.assertIn("[HARNESS_CONFIRMED_HUMAN_SKILLS]: style-check", prompt)
+            self.assertNotIn("help", prompt)
+            self.assertNotIn("expanded instructions", prompt)
+
     def test_branch_context_execution_evidence_gates_and_run_level_replies(self):
         s = fixture("multi", ["first", "steer", "next"],
                     dates=["2026-02-01T13:00:00Z", "2026-02-01T13:01:00Z", "2026-02-01T13:05:00Z"])
@@ -191,6 +267,10 @@ class PreL2Fixes(unittest.TestCase):
                                ts(1), HOME, "p2")
         self.assertFalse(is_execution(empty_poll))
         self.assertTrue(is_execution(real_input))
+        for literal in ('session_id:1,chars:""', "'chars':'',session_id:1", 'session_id:1,"chars":`` '):
+            self.assertFalse(is_execution(make_step("exec", f"await tools.write_stdin({{{literal}}})", ts(0), HOME)))
+        self.assertTrue(is_execution(make_step("exec", 'await tools.write_stdin({session_id:1,chars:"go",otherchars:"",x:2})',
+                                               ts(0), HOME)))
 
         launched = finish_step(make_step("exec", 'text(await tools.request_preview({}))', ts(0), HOME, "l1"),
                                "Script running with cell ID 87\nWall time 1.0 seconds\nOutput:\n")

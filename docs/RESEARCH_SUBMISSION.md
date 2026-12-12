@@ -49,9 +49,11 @@ python3 -B scripts/submit_anonymous.py --file "$EVAL_DIR/anonymous_submission.js
 
 因缺少证据而未知的值使用 `null`，观察到零使用 `0`。十二题三档实测次数相加得到实际样本量。加权档位和权重平方和供客户端与服务端按[评分规范](L3_RUBRIC_AND_SCORING.md)复算有效样本量、分数与覆盖门禁。生成 3.0 统计包需要对应的 `--snapshot` 和其中的 M1 统计。
 
+回传格式 3.0 沿用原字段。`bench_versions` 中的 L2 和 L3 规则 3.1 对应计分 4.0 或 4.1。4.0 的足额计入线和展示线均为 8；4.1 的足额计入线为 5，展示线仍为 8。单题型在维内的权重封顶仍为 8。两版统计包必须包含五维折算贡献，未观测维度的 `credit_score_pct` 为 0，`raw_score_pct` 为空。`source_blind_spot` 一律为 false，`blind_spot_dimensions` 为空数组。来源信息只在覆盖统计中保留。历史计分 3.0 包仍按原规则验证，不能以旧版豁免减少新版总分分母。
+
 已有抽样口径标记的报告通过 `submission_meta.bench_versions.sampling_design_version` 回传该标记。旧报告缺少标记时省略该字段，按未知口径统计。
 
-抽样口径 v4 在 `capability_profile.coverage.sampling.episodes.unit` 标明 L3 的计数单位。`decision_point` 表示决策点，`work_arc` 表示工作弧。同一份包中，`episodes` 的四个计数、各维度的可评和抽中计数，以及 `execution` 的 L3 应评、完成和失败计数均使用该单位。`episodes.limit` 记录已知的抽样上限，`null` 表示全判时无上限，旧报告未记录时省略。旧口径的无单位历史包照常接收。
+抽样口径 v4、v5 在 `capability_profile.coverage.sampling.episodes.unit` 标明 L3 的计数单位。`decision_point` 表示决策点，`work_arc` 表示工作弧。同一份包中，`episodes` 的四个计数、各维度的可评和抽中计数，以及 `execution` 的 L3 应评、完成和失败计数均使用该单位。`episodes.limit` 记录已知的抽样上限，`null` 表示全判时无上限，旧报告未记录时省略。版本 1–3 和未记版本的无单位历史包照常接收。版本 5 的会话线索、平衡计数、分散抽点的起点、单场权重占比和评测用量不加入匿名包。
 
 客户端与接收端逐项核对 `coverage.execution` 和 `coverage.sampling`。L2 以 `sampling.sampled_sessions` 对应应评数、`completed_sessions` 对应完成数。L3 使用 `sampling.episodes.selected_episodes` 和 `completed_episodes`。两处都有观测值时必须一致。执行侧缺少计数时使用对应的抽样计数，有应评数和完成数即可复算失败数与失败率。任一阶段失败率严格超过 30% 时不出综合分，即使 `execution` 为空对象。覆盖计数、抽样单位、上限或失败率冲突会被接收端拒收，内部诊断码为 `invalid_coverage`。
 

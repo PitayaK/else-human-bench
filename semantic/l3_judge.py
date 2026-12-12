@@ -13,7 +13,7 @@ from pipeline.redaction import REDACTION_VERSION, redact_text
 from . import L3_RUBRIC_VERSION
 from .cache import SemanticCache
 from .candidates import build_candidate_checks
-from .context_builder import SessionView, render_decision_history
+from .context_builder import SessionView, render_decision_history, repeated_input_notes
 from .llm_client import CODEX_INPUT_CHAR_LIMIT, LLMBackend, codex_request_text
 from .schemas import (
     CHECKS,
@@ -26,7 +26,7 @@ from .schemas import (
     validate_finalized_checks,
 )
 
-L3_SYSTEM_PROMPT = """你是 else human bench 的 L3 语义能力判官（规范 v3.0 · 三档制）。
+L3_SYSTEM_PROMPT = """你是 else human bench 的 L3 语义能力判官（规范 v3.1 · 三档制）。
 工具执行事实带有可见性标签：backend_returned_only 是决策前已完成的后台动作，未证实真人看过；ui_confirmed 表示已向人呈现。两者都不能单独证明真人已阅读、要求核验或批准。pending_at_turn_time 不含已完成结果。
 你的职责是：针对 L2 已识别的单个工作弧（episode）以及其中客观发生的事件节点，只对给定候选考题（candidate_checks）给出严格结构化三档判定。
 
@@ -42,9 +42,9 @@ L3_SYSTEM_PROMPT = """你是 else human bench 的 L3 语义能力判官（规范
 
 二、12 条原子题三档判定锚点（STRONG=1.0 / BASIC=0.5 / FAIL=0.0）
 - **D1-C1（目标与完成态清晰，触发 framing_request）**：
-  * STRONG：**真人主动**明确界定对象、范围，**并给出可检验的完成标准、具体交付形态或清晰分阶段验证预期**（如“先做粗糙原型验证某问题，输出含 X/Y 两部分”）；
-  * BASIC：说清了大致要做什么让助手能开工但验收口径宽泛（如“帮我看看/写一版/修一下”），**或者仅对助手提议的计划回“同意/按你说的两步开始写”而未补充新验收标准**；
-  * FAIL：目标空泛模糊（“优化一下”）或互相冲突，迫使助手瞎猜。
+  * STRONG：真人说明对象和范围，并给出足以判断是否完成的条件。例如“把去年各季度营收和来源各列一栏”。简短的要求也可以直接界定完成态，探索任务可明确要验证的问题或比较依据。
+  * BASIC：结合当时前文能够开工，完成标准仍宽泛。如“根据这份调研给我一版报告”，只指定报告、表格等产物名称不足以升档。仅同意助手的计划也属此档。
+  * FAIL：目标仍无法辨认或要求互相冲突，迫使助手猜测。只依据委托时已能看到的要求判断。
 - **D1-C2（必要前提与最小上下文）**：以发起请求时已有的前文、已提供材料和人当时掌握的私有前提为依据。涉及业务、受众、内部数据或项目要求时正常计分。
   * STRONG：人已提炼并明确给出助手无法自行获知的必要事实，或准确指向已有材料中的相应口径，使约束与任务对象可定位。
   * BASIC：人给出可用的背景或材料入口，但未提炼其中的关键前提或适用范围。
@@ -59,9 +59,10 @@ L3_SYSTEM_PROMPT = """你是 else human bench 的 L3 语义能力判官（规范
   * BASIC：提出合理追问或表示怀疑，指出需要进一步解释的前提；
   * FAIL：面对明显存疑前提或助手提示的风险仍全盘照收推进。（助手同轮自查自纠用 EXCLUDED_MODEL_ONLY。）
 - **D2-C2（故障现场与期望差清晰，触发 external_fault_report）**：
-  * STRONG：同时说清“实际现象 vs 预期结果”，并给出可定位的截图、报错日志或复现路径；
-  * BASIC：指出了大致出错的现象或位置，但缺少完整复现线索或预期对照；
-  * FAIL：只丢一句“不行/还是错的”，既无现象也不说明预期差。
+  * 只评首次实质报障，证据须引用该轮。可用之前已知的约定理解预期，不用后补材料或助手诊断提升原档。
+  * STRONG：真人说清实际现象和预期，并给出可定位的截图、报错日志或复现路径。
+  * BASIC：真人指出了现象或故障位置，缺少预期对照或复现线索，例如“导出页点了没反应”。
+  * FAIL：已要求排查却只说“不行，帮我查”，没有可辨认的现象、位置或预期差。
 - **D2-C3（跑偏纠偏与消减不确定性，触发 agent_drift_or_stall）**：
   * STRONG：果断打断跨轮空转，补充决定性新线索或提出能直接区分根因假设的最小检查，拒绝治标掩盖补丁；
   * BASIC：及时叫停跑偏方向并要求改换思路，但未补充新线索或诊断路径；
@@ -72,9 +73,10 @@ L3_SYSTEM_PROMPT = """你是 else human bench 的 L3 语义能力判官（规范
   * BASIC：助手已向人说明与当前改动和风险直接对应的具体核验内容及结果，并询问是否放行，真人用简短肯定答复或下令放行，即已根据所获报告决策。即使人没有亲自复测、没有重述检查内容、没有明说“我依据你的结果”，也不能以缺少人工核验扣 FAIL。亲自核验不是放行的必要条件。若人此前指定了针对性验收或停止条件，须结合前文按 STRONG 判断。仅看见后台在跑、助手只说“都好了”或某个不相关检查通过，不能据此推定人已取得所需依据。仍须回读所回应的问题；同意继续内部制作、收悉自测或暂存待阅均不属于真人放行。
   * FAIL：人明确授权高影响外部动作（生产部署、共享主线推送、对外发布或不可逆清理等），却没有与该风险相关的核验动作/依据；或者已知检查失败、关键条件未满足仍要求放行。笼统的“已完成”、无关工具成功、只核过提交状态均不能替代必要核验。必须能从当时证据指出人批准了什么及涉及什么后果；内部扩写、选择创作方向或继续修改本身不能按盲推扣 FAIL。
 - **D3-C2（用户提出修改反馈时的质量，触发 revision_feedback）**：
-  * STRONG：**满足以下任一条即判 STRONG**：(a) 精准定位到具体元素、段落、视觉瑕疵或根因缺陷（如点出具体画面瑕疵、逻辑漏洞或结构错误，**不要求同时替 AI 写出具体操作改法**）；或 (b) 给出可直接落地的改法、替换标准或真实参考素材；
-  * BASIC：仅指出笼统整体感受或粗方向（如“太长了精简点/这里太挤/有点呆”），既未点出具体症结部位也未给出明确改法；
-  * FAIL：全程空泛（“感觉怪怪的再改好看点”）或互相矛盾无法落地。
+  * 每个修改对象分别判断，证据须引用该对象的反馈轮。同一对象合看多轮，重复次数不升降档。其他对象的好意见不能替本项得分。
+  * STRONG：能精准指出具体问题，或给出可直接执行的改法、替换标准或真实参考。一次定位就足够，如“第三段把发言人写反了”。有明确圈选的批注可定位，不要求同时给出改法。
+  * BASIC：有粗略方向但定位或改法不够具体，如“整体太长，精简点”。重复同类方向仍为基础。
+  * FAIL：全程没有明确方向，如“感觉怪怪的，再好看点”，或要求相互矛盾无法执行。
 - **D3-C3（边界与连带影响把关，触发 delivery_or_release_gate，条件题）**：
   * STRONG：越过表面主路径，**真人主动检查、追问或点出至少 1 项真实存在的跨端/跨角色/未登录/多语言/受众/兼容/数据连带边界风险**即判 STRONG（**不要求真人在本段内把全部关联风险逐一修完闭环，也不因助手同时核查了其他边界就降格为 BASIC**）；
   * BASIC：边界风险完全由助手先提醒，真人仅随口“嗯/好”顺带确认；
@@ -86,9 +88,10 @@ L3_SYSTEM_PROMPT = """你是 else human bench 的 L3 语义能力判官（规范
   * BASIC：仅在助手列出的候选方案中纯点名选一个（如“选 B 吧”，`actor_attribution="human_selected_ai_proposal"`）或简短说“先暂缓”，既未展开取舍理由也未补充具体范围/删留/边界条件；
   * FAIL：把缺乏标准的产品/发布/高风险决策直接甩给助手（“我不知道，你决定”）。
 - **D5-C1（方法沉淀、复用与迭代，触发 method_reuse_opportunity）**：
-  * STRONG：真人亲自将有效套路固化为**原创可复用资产**（Skill/模板/风格卡/脚本），或在后续独立会话显式选用并结合新经验**迭代升级**，或**因实测连续偏离而有理弃用/停用不合适的既有 Skill 或模板**；
-  * BASIC：**安装现成外部 Skill**，或仅显式点名复用已有 Skill/模板/既有方法（如 `[$skill]`、“用上次的方法做下一个”）而未涉及新沉淀或规则迭代；
-  * FAIL：长期在同类任务中反复手敲相同长指令却不做沉淀，或机械照搬明显过时的旧模板导致偏离；
+  * STRONG：真人提炼出可供其他任务使用的原创方法，或结合实测迭代升级、因实测偏离而有理弃用既有方法。文件、具名工具和手动重输的具体指令同一标准；
+  * BASIC：安装现成外部 Skill、主动调用已有方法，或把同一套具体指令用于独立可比任务或不同批次，未见新沉淀或迭代。手动重输与调用模板等价，无须保存文件、命名或声明复用；
+  * FAIL：机械照搬与本次已知约束明显冲突的过时方法。未保存文件、重新键入或缺少旧记录均不能据此扣分；
+  * PRIOR_INPUT_MATCH 只提示文字重合。仅文件名或文字不同、通用口令、相同素材与同一任务重试均不能证明复用，重复次数也不提高档位；
   * **EXCLUDED_MODEL_ONLY**：纯属客户端自动读取 `CLAUDE.md`/`AGENTS.md` 或助手自主更新项目记忆/自主复用流程，真人并未要求或介入——**绝不扣 FAIL 也绝不加分！**
 - **D5-C2（跨会话有效接续，触发 cross_session_handoff）**：
   * STRONG：新会话前 2 轮主动带入交接文档/具体路径 + 已锁定的结论与边界 + 清晰的下一步入口；
@@ -206,15 +209,25 @@ def _prepare_decision_input(
     omitted = [idx for idx in pointers.get("omitted_input_limit_turns", []) if idx < episode["u_start"]
                and (ancestors is None or (session_view.turn_by_index(idx)
                                           and session_view.turn_by_index(idx).event_id in ancestors))]
-    prev = [idx for idx in pointers.get("prev_turn_indices", []) if idx < episode["u_start"]]
-    prev = [idx for idx in prev if idx not in omitted]
-    indices = [("PREV_CONTEXT", idx) for idx in prev]
+    # The default three-turn lookback can miss earlier evidence explicitly
+    # referenced by this decision. Do not inherit pointers from other cutoffs.
+    prev = {idx for idx in pointers.get("prev_turn_indices", []) if idx < episode["u_start"]}
+    prev.update(idx for row in candidates for idx in row.get("event_turn_indices", ())
+                if idx < episode["u_start"])
+    indices = [("PREV_CONTEXT", idx) for idx in sorted(prev.difference(omitted))]
     indices.extend(("MAIN_TURN", idx) for idx in range(episode["u_start"], cutoff_idx + 1))
     turns = []
     for role, idx in indices:
         t = session_view.turn_by_index(idx)
         if t and (ancestors is None or idx == cutoff_idx or t.event_id in ancestors):
             turns.append((role, t))
+    visible = {t.turn_index for _, t in turns}
+    # Avoid advertising evidence from other branches in the wire manifest.
+    candidates = [
+        {**row, "event_turn_indices": [i for i in row["event_turn_indices"] if i in visible]}
+        if "event_turn_indices" in row else row
+        for row in candidates
+    ]
     history = render_decision_history(turns, cutoff=cutoff)
     routing, prompt = _wire_decision_packet(session_view, episode, candidates, cutoff_idx, omitted, history)
     if omitted and len(codex_request_text(L3_SYSTEM_PROMPT, prompt)) > CODEX_INPUT_CHAR_LIMIT:
@@ -233,7 +246,7 @@ def _prepare_decision_input(
             routing, prompt = _wire_decision_packet(session_view, episode, candidates, cutoff_idx, omitted, history)
             if len(codex_request_text(L3_SYSTEM_PROMPT, prompt)) <= CODEX_INPUT_CHAR_LIMIT:
                 break
-    return routing, prompt, {t.turn_index for _, t in turns}
+    return routing, prompt, visible
 
 
 def _wire_decision_packet(session_view, episode, candidates, cutoff_idx, omitted, history):
@@ -255,6 +268,10 @@ def _wire_decision_packet(session_view, episode, candidates, cutoff_idx, omitted
         f"stage={episode['stage']}, turns={episode['u_start']}..{cutoff_idx}",
         "待判定候选考题（仅对下列候选考题输出判定）:\n" + json.dumps(routing, ensure_ascii=False, indent=2),
     ]
+    reuse_indices = {i for c in candidates if c.get("check_id") == "D5-C1"
+                     for i in c.get("event_turn_indices", ()) if i <= cutoff_idx}
+    if reuse_indices:
+        parts.extend(repeated_input_notes([t for t in session_view.turns if t.turn_index in reuse_indices]))
     if omitted:
         parts.append(f"已记录的输入限制：前文第 {omitted} 轮完整输入超限，未附该轮，其余可见真人前文保留；"
                      "不得据此断言此前没有交代条件。")
@@ -323,7 +340,7 @@ def _judge_decision(
             stage_kind="l3_decision",
             manifest_sha256=manifest_sha256,
             spec_version=L3_RUBRIC_VERSION,
-            judge_model=backend.model_id,
+            judge_model=backend.cache_model_id,
             prompt_sha256=prompt_sha256(system_prompt),
             target_key=_digest([backend.backend_name, "l3_judgement", cutoff, user_prompt, schema,
                                 candidates, bindings, sorted(valid_turns)]),
@@ -449,7 +466,7 @@ def judge_decision_point(
         inputs = [(cutoff, candidates, prompt, valid_turns)]
         ep_uid = episode["ep_uid"]
         hit = cache.get(stage_kind="l3", manifest_sha256=manifest_sha256, spec_version=L3_RUBRIC_VERSION,
-                        judge_model=backend.model_id, prompt_sha256=p_sha, target_key=_episode_cache_key(ep_uid, inputs))
+                        judge_model=backend.cache_model_id, prompt_sha256=p_sha, target_key=_episode_cache_key(ep_uid, inputs))
         if hit is not None and _valid_cached_episode(hit[0], episode, group, inputs):
             return _as_decision_point({**hit[0], "llm_calls": 0}, ep_uid, cutoff)
 
@@ -492,7 +509,7 @@ def judge_episode(
             stage_kind="l3",
             manifest_sha256=manifest_sha256,
             spec_version=L3_RUBRIC_VERSION,
-            judge_model=backend.model_id,
+            judge_model=backend.cache_model_id,
             prompt_sha256=p_sha,
             target_key=target_key,
         )
@@ -528,7 +545,7 @@ def judge_episode(
             stage_kind="l3",
             manifest_sha256=manifest_sha256,
             spec_version=L3_RUBRIC_VERSION,
-            judge_model=backend.model_id,
+            judge_model=backend.cache_model_id,
             prompt_sha256=p_sha,
             target_key=target_key,
             payload=result,
@@ -567,7 +584,7 @@ def plan_l3_work_units(
                 inputs = list(_decision_inputs(view, episode, candidates))
                 hit = cache.get(
                     stage_kind="l3", manifest_sha256=manifest_sha256, spec_version=L3_RUBRIC_VERSION,
-                    judge_model=backend.model_id, prompt_sha256=p_sha, target_key=_episode_cache_key(uid, inputs),
+                    judge_model=backend.cache_model_id, prompt_sha256=p_sha, target_key=_episode_cache_key(uid, inputs),
                 )
                 if hit and _valid_cached_episode(hit[0], episode, candidates, inputs):
                     pre_resolved[uid] = {**hit[0], "llm_calls": 0}

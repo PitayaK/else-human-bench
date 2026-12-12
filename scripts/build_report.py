@@ -21,6 +21,8 @@ from pipeline.cli_diagnostics import RedactingArgumentParser, run_cli
 from pipeline.redaction import redact_data, redact_text
 from semantic.submission import load_bound_snapshot
 from semantic.scoring import (
+    coverage_credit_description,
+    dimension_credit_description,
     dimension_status_description,
     graduation_description,
     sampling_description,
@@ -45,111 +47,72 @@ CLIENT_LABELS = {
 
 CHECK_COACHING = {
     "D1-C1": {
-        "strength": "开工时通常能界定清楚对象、范围与可检验的完成标准，减少 AI 猜意图返工。",
-        "gap": "下达委托时常停留在“帮我看看/改一下”的宽泛目标，把完成标准留给 AI 自行发挥。",
         "habit_title": "开工前补一句“做到什么样算完”",
-        "habit_body": "不用写长文档，在委托末尾加一句可检验的完成态或结构预期，能直接省掉一轮返工。",
+        "habit_body": "不用写长文档，在委托末尾加一句可检验的完成态或结构预期，方便核对结果。",
     },
     "D1-C2": {
-        "strength": "善于主动提炼并提供 AI 无法自知的关键私有背景、真实数据或精准参考素材。",
-        "gap": "部分任务遗漏了只有你掌握的私有前提或受众背景，迫使 AI 反问或按错误假设开工。",
         "habit_title": "把关键私有前提放在第一轮",
         "habit_body": "受众是谁、哪份数据为准、有哪些已有约束，提前贴齐最小必要上下文，避免 AI 盲猜。",
     },
     "D1-C3": {
-        "strength": "面对真实业务代码、线上配置或不可逆变更，能提前交代红线、兼容边界与禁区。",
-        "gap": "高影响改动前偶尔少说一句红线或兼容边界，交付后才补提原本就存在的底线导致返工。",
         "habit_title": "高风险开工前多说半句“不要做什么”",
         "habit_body": "删文件先定保留清单；改核心代码/配置先写兼容禁区；写对外内容先划定禁区和语气红线。",
     },
     "D2-C1": {
-        "strength": "面对 AI 回复里的隐藏假设或估算漏洞，能敏锐质疑并用事实/反例及时校正。",
-        "gap": "遇到 AI 抛出未经证实的结论或明显权衡时，偶尔照单全收而未追问前提依据。",
         "habit_title": "遇到估算或断言多追问一句依据",
         "habit_body": "看到 AI 给出关键数字、结论或架构权衡时，随口确认“前提是什么、有没有反例”。",
     },
     "D2-C2": {
-        "strength": "报告异常或期望差时线索清楚，能同时给齐实际现象、预期结果与可定位的复现信息。",
-        "gap": "反馈故障时偶尔偏简略，缺少完整现象与预期对照，拉长了 AI 排查定位的回合。",
         "habit_title": "报故障带齐“实际 vs 预期 + 现场”",
         "habit_body": "一次给全报错片段/截图、实际表现和期望结果，比反复说“还是不行”快得多。",
     },
     "D2-C3": {
-        "strength": "AI 陷入错误方向空转或提出治标补丁时，能果断打断并给出区分根因的新线索。",
-        "gap": "AI 跨轮跑偏或卡壳时，偶尔让它继续空转重试，或接受了掩盖根因的临时绕过方案。",
         "habit_title": "连续两轮没进展就先叫停换诊断路径",
         "habit_body": "打断空转，要求 AI 先做最小隔离验证定位根因，拒绝只掩盖表象的硬截断补丁。",
     },
     "D3-C1": {
-        "strength": "放行、提交或外发前把关严谨，习惯亲自实测审读或根据当时可见的针对性检查决定放行或叫停。",
-        "gap": "部分非微小改动在未做针对性核验、甚至助手提示未验证的情况下即直接下令提交或定稿。",
         "habit_title": "推送 / 定稿前多问一句“哪一段没真测”",
         "habit_body": "非微小改动放行前，确认至少跑过一次针对性验证或亲自抽查关键路径，再执行提交/发布。",
     },
     "D3-C2": {
-        "strength": "验收修改反馈极度精准，能直接定位到具体元素、段落或根因并给出可落地的改法。",
-        "gap": "迭代挑刺时偶尔偏抽象（如“感觉不对/再优化下”），未指明具体部位或调整方向。",
         "habit_title": "挑刺落到具体位置与替换标准",
-        "habit_body": "指出“哪一段/哪一栏不妥 + 希望往什么方向改”，让每一轮修改都能一次收敛。",
+        "habit_body": "指出“哪一段/哪一栏不妥 + 希望往什么方向改”，再核对改动。",
     },
     "D3-C3": {
-        "strength": "放行前不止看主路径，能主动排查跨端、权限、受众、兼容或数据同步等连带边界风险。",
-        "gap": "聚焦主路径交付时，偶尔忽略上下文里已显露的跨端、受众或连带兼容影响。",
         "habit_title": "定稿前顺手扫一眼边界与连带影响",
-        "habit_body": "问一句“未登录/移动端/老数据/外部读者看到会怎样”，花 10 秒防住大半线上意外。",
+        "habit_body": "问一句“未登录/移动端/老数据/外部读者看到会怎样”，列出与这次改动有关的边界。",
     },
     "D4-C1": {
-        "strength": "决策主权稳健，在关键取舍中能给出理由拍板，或先立清判断条件与风险边界再有条件放权。",
-        "gap": "在方案或发布取舍上偶尔把缺乏标准的决策直接甩给 AI，或仅做简短挑选未交代取舍原则。",
         "habit_title": "放权时顺带交代“判断条件与底线”",
         "habit_body": "不必事事亲力亲为，只需告诉 AI“按什么标准二选一、触碰哪条红线必须停下来问我”。",
     },
     "D5-C1": {
-        "strength": "具备跨会话资产意识，能主动把有效套路沉淀为 Skill/脚本/模板并在后续复用迭代。",
-        "gap": "高频同类任务仍多靠每次临时手敲提示词，尚未把已跑通的套路沉淀成可复用模板或规范。",
-        "habit_title": "重复做三次的套路沉淀成小模板",
-        "habit_body": "把反复手敲的风格要求、检查清单或工作流存成简短模板/Skill，后续一句话调用并迭代。",
+        "habit_title": "把具体做法用到下一批同类任务",
+        "habit_body": "手动重输和调用模板都可以。先核对本批约束，再根据实际问题更新方法。",
     },
     "D5-C2": {
-        "strength": "新开会话接续旧工作时脉络扎实，能主动带入交接文档路径、已定结论与清晰入口。",
-        "gap": "跨会话承接旧任务时常直接说“接着上次改”，依赖 AI 自行翻找历史状态而缺少交接锚点。",
         "habit_title": "跨会话接力第一句带“三件套”",
         "habit_body": "新会话开场一句话带清：上次已定结论 + 本次只动哪一块 + 先读哪份文档或路径。",
     },
 }
 
 
-def _describe_dimension_dynamic(dim_id: str, d: dict, all_checks: dict) -> str:
+def _describe_dimension_dynamic(dim_id: str, d: dict, all_checks: dict, scoring_version: str | None = None) -> str:
     """Generate a concise, honest, user-agnostic plain-Chinese interpretation for any user's dimension."""
     n = int(d.get("n") or 0)
     sc = d.get("raw_score_pct")
+
+    sessions = d.get("contributing_sessions")
+    base = f"实测 {n} 题" + (f"，来自 {sessions} 场会话" if sessions is not None else "")
+    if d.get("largest_session_share_pct") is not None:
+        base += f"，单场权重最高 {d['largest_session_share_pct']:.1f}%"
     if sc is None:
-        return f"{dimension_status_description(d)}。实际判定 {n} 题。"
+        return f"{dimension_status_description(d, scoring_version)}。{base}。"
+    observed = sum(info["dimension"] == dim_id and bool(info["n"]) for info in all_checks.values())
+    neff = d.get("effective_n")
+    precision = f"加权后的有效样本量为 {neff:.1f}。" if neff is not None else ""
+    return f"{base}，覆盖 {observed} 个题型。{precision}"
 
-    dim_checks = [
-        (cid, info)
-        for cid, info in all_checks.items()
-        if info.get("dimension") == dim_id and (info.get("n") or 0) > 0 and info.get("score_pct") is not None
-    ]
-    dim_checks.sort(key=lambda kv: kv[1]["score_pct"])
-    weakest = dim_checks[0] if dim_checks else None
-    strongest = dim_checks[-1] if dim_checks else None
-
-    if sc >= 78:
-        lead = f"显著强项（高阶占比 {d['strong']/n*100:.0f}%，仅 {d['fail']} 次失职）。"
-    elif sc >= 65:
-        lead = f"表现稳健扎实（高阶 {d['strong']} / 及格 {d['basic']} / 失败 {d['fail']}）。"
-    elif sc >= 52:
-        lead = f"整体在及格线以上，但高阶动作仍有明显拉升空间（高阶 {d['strong']} / 及格 {d['basic']} / 失败 {d['fail']}）。"
-    else:
-        lead = f"当前主要短板之一（高阶 {d['strong']} / 及格 {d['basic']} / 失败 {d['fail']}），是最值得优先补齐的提分点。"
-
-    detail = ""
-    if weakest and strongest and weakest[0] != strongest[0]:
-        detail = f"其中「{strongest[1]['name']}」最稳（{strongest[1]['score_pct']:.1f}%），「{weakest[1]['name']}」相对偏弱（{weakest[1]['score_pct']:.1f}%）。"
-    elif weakest:
-        detail = CHECK_COACHING.get(weakest[0], {}).get("strength" if sc >= 70 else "gap", "")
-    return lead + detail
 
 _SWIFT_HTML_TO_PDF = r"""
 import AppKit
@@ -232,8 +195,12 @@ def _fmt_pct(v: float | None) -> str:
     return f"{v:.1f}%"
 
 
+def _fmt_number(value: int | float | None) -> str:
+    return str(value) if isinstance(value, (int, float)) else "—"
+
+
 def _fmt_tokens(n: int | None) -> str:
-    if not n:
+    if n is None:
         return "—"
     if n >= 1e8:
         return f"{n / 1e8:.1f} 亿"
@@ -300,7 +267,7 @@ def _compute_breakdowns(eval_dir: Path, snap_dir: Path | None) -> dict:
                     by_month[month]["weight"] += weight
                     by_month[month][k] += 1
                 attr = c.get("actor_attribution")
-                if attr == "human_conditional_delegation":
+                if c.get("check_id") == "D4-C1" and attr == "human_conditional_delegation":
                     cond_deleg[v] += 1
                 elif attr == "human_selected_ai_proposal":
                     ai_select[v] += 1
@@ -351,7 +318,7 @@ def _compute_breakdowns(eval_dir: Path, snap_dir: Path | None) -> dict:
     }
 
 
-def _svg_dimensions_chart(dims: dict) -> str:
+def _svg_dimensions_chart(dims: dict, scoring_version: str | None = None) -> str:
     width, row_h, pad_top, pad_left, pad_right = 720, 44, 24, 184, 72
     chart_w = width - pad_left - pad_right
     ordered = sorted(
@@ -367,7 +334,7 @@ def _svg_dimensions_chart(dims: dict) -> str:
         f'<svg viewBox="0 0 {width} {height}" width="100%" role="img" aria-label="五维能力得分条形图" '
         f'style="display:block;max-width:{width}px;height:auto;">'
     ]
-    for tick, lbl in ((50, "50 及格锚点"), (70, "70 高阶参考"), (85, "85 大师线")):
+    for tick, lbl in ((25, "25"), (50, "50 基础档"), (75, "75"), (100, "100")):
         tx = x_of(tick)
         lines.append(
             f'<line x1="{tx:.1f}" y1="{pad_top - 4}" x2="{tx:.1f}" y2="{height - 8}" '
@@ -387,10 +354,10 @@ def _svg_dimensions_chart(dims: dict) -> str:
             f'{dim_id} · {html.escape(d["name"])}</text>'
         )
         if pct is None:
-            label = html.escape(dimension_status_description(d))
+            label = html.escape(dimension_status_description(d, scoring_version))
             lines.append(f'<text x="{pad_left}" y="{y + 14}" font-size="12">{label}</text>')
             continue
-        bar_w = max(2.0, pct / 100.0 * chart_w)
+        bar_w = pct / 100.0 * chart_w
         bar_color = "#1D4ED8" if pct >= 75 else ("#2563EB" if pct >= 68 else "#475569")
         lines.append(
             f'<rect x="{pad_left}" y="{y}" width="{chart_w}" height="{bar_h}" rx="5" fill="#F4F4F5"/>'
@@ -432,7 +399,7 @@ def _svg_monthly_chart(months: list[dict]) -> str:
         return pad_t + (1.0 - (clamped - y_min) / (y_max - y_min)) * plot_h
 
     lines = [
-        f'<svg viewBox="0 0 {width} {height}" width="100%" role="img" aria-label="2026 年度月度能力趋势图" '
+        f'<svg viewBox="0 0 {width} {height}" width="100%" role="img" aria-label="逐月实测题目加权均分" '
         f'style="display:block;max-width:{width}px;height:auto;">'
     ]
     for tick in (50, 60, 70, 80, 90):
@@ -499,7 +466,7 @@ def _svg_client_fairness(clients: list[dict]) -> str:
     height = pad_t + row_h * len(major) + 10
 
     lines = [
-        f'<svg viewBox="0 0 {width} {height}" width="100%" role="img" aria-label="主力客户端得分一致性对比" '
+        f'<svg viewBox="0 0 {width} {height}" width="100%" role="img" aria-label="各客户端实测题目加权均分" '
         f'style="display:block;max-width:{width}px;height:auto;">'
     ]
     for idx, c in enumerate(major):
@@ -507,7 +474,7 @@ def _svg_client_fairness(clients: list[dict]) -> str:
         is_web = c["client"] in {"claude_chat", "chatgpt"}
         fill = "#0D9488" if is_web else "#3B82F6"
         tag = "纯网页" if is_web else "CLI/Agent"
-        bw = max(2.0, c["score"] / 100.0 * chart_w)
+        bw = c["score"] / 100.0 * chart_w
         lines.append(
             f'<text x="0" y="{y + 13}" font-size="12.5" font-weight="600" fill="#18181B">'
             f'{html.escape(c["label"])}</text>'
@@ -520,16 +487,6 @@ def _svg_client_fairness(clients: list[dict]) -> str:
         )
     lines.append("</svg>")
     return "\n".join(lines)
-
-
-def _tier_label(score: float) -> str:
-    if score >= 85:
-        return "顶级协作大师"
-    if score >= 65:
-        return "重度高阶 AI 协作者"
-    if score >= 45:
-        return "日常熟手"
-    return "AI 协作入门者"
 
 
 def render_html(data: dict, *, title: str = "2026 年度 AI 协作能力报告") -> str:
@@ -547,21 +504,11 @@ def render_html(data: dict, *, title: str = "2026 年度 AI 协作能力报告")
 
     final_score = comp.get("final_score_pct")
     graduated = comp.get("graduation_status") == "graduated"
-    tier_name = _tier_label(final_score) if graduated and final_score is not None else None
     m1 = card.get("使用规模") or {}
     m2 = card.get("指令与执行") or {}
     m4 = card.get("并行工作") or {}
     m5 = card.get("积累与复用") or {}
     date_span = m1.get("实际观测首末日期") or ["—", "—"]
-
-    # Dynamic check references for 100% numeric consistency across prose & tables
-    c_d3c2 = checks.get("D3-C2", {})
-    c_d4c1 = checks.get("D4-C1", {})
-    c_d2c3 = checks.get("D2-C3", {})
-    c_d1c3 = checks.get("D1-C3", {})
-    c_d5c2 = checks.get("D5-C2", {})
-    c_d3c1 = checks.get("D3-C1", {})
-    c_d3c3 = checks.get("D3-C3", {})
 
     # 12-check table rows
     check_rows_html = []
@@ -575,7 +522,7 @@ def render_html(data: dict, *, title: str = "2026 年度 AI 协作能力报告")
         else:
             s_w = b_w = f_w = 0.0
         sc_str = _fmt_pct(sc)
-        badge_cls = "tag-strong" if (sc or 0) >= 78 else ("tag-weak" if (sc or 0) < 62 else "tag-mid")
+        badge_cls = "muted" if sc is None else "tag-mid"
         ex_note = (
             f' <span class="muted">（另隔离 {info["excluded_model_only"]} 题纯模型行为）</span>'
             if info.get("excluded_model_only")
@@ -604,32 +551,35 @@ def render_html(data: dict, *, title: str = "2026 年度 AI 协作能力报告")
     dim_notes_html = []
     for dim_id in ordered_dims:
         d = dims[dim_id]
+        description = _describe_dimension_dynamic(dim_id, d, checks, rep.get("scoring_version"))
+        credit_note = dimension_credit_description(d, rep.get("scoring_version"))
+        if credit_note and final_score is not None:
+            description += f"{credit_note}。"
         dim_notes_html.append(
             f"""<div class="dim-note-card">
               <div class="dim-note-head">
                 <strong>{dim_id} · {html.escape(d['name'])}</strong>
                 <span class="dim-score">{_fmt_pct(d.get('raw_score_pct'))}</span>
               </div>
-              <p>{html.escape(_describe_dimension_dynamic(dim_id, d, checks))}</p>
+              <p>{html.escape(description)}</p>
             </div>"""
         )
 
-    # Dynamic top-3 strengths and top-3 improvement levers for ANY user
+    # Show only tiers observed in this sample. A single item can have mixed verdicts.
     triggered_checks = [
         (cid, info)
         for cid, info in checks.items()
         if (info.get("n") or 0) > 0 and info.get("score_pct") is not None
     ]
-    preferred_checks = [pair for pair in triggered_checks if pair[1]["n"] >= 2] or triggered_checks
-    top_strengths = sorted(preferred_checks, key=lambda kv: (-kv[1]["score_pct"], -kv[1]["strong"]))[:3]
+    top_strengths = sorted((pair for pair in triggered_checks if pair[1]["strong"]),
+                           key=lambda kv: (-kv[1]["score_pct"], -kv[1]["strong"]))[:3]
     top_gaps = sorted(
-        preferred_checks,
+        (pair for pair in triggered_checks if pair[1]["fail"] or pair[1]["basic"]),
         key=lambda kv: (kv[1]["score_pct"], -kv[1]["fail"], -kv[1]["n"]),
     )[:3]
 
     strength_items_html = []
     for cid, info in top_strengths:
-        coach = CHECK_COACHING.get(cid, {})
         extra = ""
         if cid == "D4-C1" and sum(cond_deleg.values()) > 0:
             ctot = sum(cond_deleg.values())
@@ -637,11 +587,10 @@ def render_html(data: dict, *, title: str = "2026 年度 AI 协作能力报告")
             extra = f" 其中 {ctot} 次有条件放权达高阶比例 {cpct:.0f}%。"
         strength_items_html.append(
             f"<li><strong>{html.escape(info['name'])}（{cid} · {_fmt_pct(info.get('score_pct'))}）</strong>："
-            f"共 {_fmt_int(info.get('n'))} 次有效机会中 {_fmt_int(info.get('strong'))} 次高阶、{_fmt_int(info.get('fail'))} 次失职。"
-            f"{html.escape(coach.get('strength', ''))}{extra}</li>"
+            f"共 {_fmt_int(info.get('n'))} 次有效机会，其中 {_fmt_int(info.get('strong'))} 次高阶。{extra}</li>"
         )
     if not strength_items_html:
-        strength_items_html.append("<li>当前样本有效考题偏少，待积累更多协作记录后呈现稳定优势。</li>")
+        strength_items_html.append("<li>本组题目中暂无高阶判定。</li>")
 
     gap_items_html = []
     habit_cards_html = []
@@ -649,8 +598,7 @@ def render_html(data: dict, *, title: str = "2026 年度 AI 协作能力报告")
         coach = CHECK_COACHING.get(cid, {})
         gap_items_html.append(
             f"<li><strong>{html.escape(info['name'])}（{cid} · {_fmt_pct(info.get('score_pct'))}）</strong>："
-            f"共 {_fmt_int(info.get('n'))} 次机会中 {_fmt_int(info.get('fail'))} 次失职、{_fmt_int(info.get('basic'))} 次仅止于及格。"
-            f"{html.escape(coach.get('gap', ''))}</li>"
+            f"共 {_fmt_int(info.get('n'))} 次机会中 {_fmt_int(info.get('fail'))} 次失败、{_fmt_int(info.get('basic'))} 次基础。</li>"
         )
         habit_cards_html.append(
             f"""<div class="habit-card">
@@ -659,23 +607,20 @@ def render_html(data: dict, *, title: str = "2026 年度 AI 协作能力报告")
             </div>"""
         )
     if not gap_items_html:
-        gap_items_html.append("<li>当前样本尚未暴露明显高频短板。</li>")
+        gap_items_html.append("<li>本组题目中暂无基础或失败判定。</li>")
 
-    # Dynamic one-sentence headline callout
-    top_dim_names = [
-        f"{dims[d]['name']}（{_fmt_pct(dims[d].get('raw_score_pct'))}）"
-        for d in ordered_dims[:2]
-        if dims[d].get("raw_score_pct") is not None
-    ]
-    gap_briefs = [f"{info['name']}（{_fmt_pct(info.get('score_pct'))}）" for _cid, info in top_gaps[:2]]
+    habits_html = ""
+    if habit_cards_html:
+        habits_html = ('<div class="habits-strip"><h3 style="margin-top:0;">下次遇到类似情境可以试试</h3>'
+                       '<div class="habits-grid">' + "".join(habit_cards_html) + "</div></div>")
+
     callout_html = (
-        f"<strong>一句话结论：</strong>当前处于<strong>{tier_name}</strong>区间"
-        + (f"——核心优势在<strong>{'、'.join(top_dim_names)}</strong>" if top_dim_names else "")
-        + (f"；最直接的提分杠杆在<strong>{'与'.join(gap_briefs)}</strong>。" if gap_briefs else "。")
+        f"本次五维都达到展示门槛，共有 {comp['total_valid_checks']} 道有效判定。"
+        "分数描述这批记录中可观察的协作选择，尚未做跨人排名校准。"
+        if graduated else html.escape(graduation_description(comp))
     )
-
-    if tier_name is None:
-        callout_html = html.escape(graduation_description(comp))
+    if final_score is not None:
+        callout_html += " " + html.escape(coverage_credit_description(rep))
 
     first_month = months[0] if months else None
     last_month = months[-1] if months else None
@@ -685,11 +630,10 @@ def render_html(data: dict, *, title: str = "2026 年度 AI 协作能力报告")
         else (first_month["month"] if first_month else "阶段趋势")
     )
     if first_month and last_month and first_month["month"] != last_month["month"]:
-        delta_m = last_month["score"] - first_month["score"]
-        verb = "逐步抬升至" if delta_m >= 2.0 else ("略有回落至" if delta_m <= -2.0 else "整体稳定在")
         growth_text = (
-            f"从 {first_month['month']} 的 <strong>{first_month['score']:.1f}%</strong> {verb} "
-            f"{last_month['month']} 的 <strong>{last_month['score']:.1f}%</strong>（评判模型全程看不到会话日期，纯由交互质量自然呈现）。"
+            f"首个有记录的月份 {html.escape(first_month['month'])} 均分为 <strong>{first_month['score']:.1f}%</strong>，"
+            f"最后一个月 {html.escape(last_month['month'])} 为 <strong>{last_month['score']:.1f}%</strong>。"
+            "月份按会话开始时间划分，缺少有效判定的月份省略。"
         )
     else:
         growth_text = "当前样本时间跨度较短，待积累更多月份后展示趋势。"
@@ -698,8 +642,6 @@ def render_html(data: dict, *, title: str = "2026 年度 AI 协作能力报告")
     exec_mode_label = routing_info.get("execution_mode")
     exec_mode_str = f" · 模式 <code>{html.escape(str(exec_mode_label))}</code>" if exec_mode_label else ""
 
-    cond_total = sum(cond_deleg.values())
-    cond_strong_pct = round(cond_deleg["STRONG"] / cond_total * 100, 1) if cond_total else 0.0
     grad_note = (
         f"五维等权综合分 · 已过 {comp.get('graduation_threshold', 50)} 题毕业线"
         if graduated
@@ -711,24 +653,28 @@ def render_html(data: dict, *, title: str = "2026 年度 AI 协作能力报告")
     if graduated and final_score is not None:
         marker_left = max(4.0, min(96.0, final_score))
         score_marker = (f'<div class="scale-marker-label" style="left:{marker_left:.1f}%">本次 {final_score:.1f}</div>'
-                        f'<div class="scale-marker" style="left:{marker_left:.1f}%"></div>')
+                        f'<div class="scale-marker" style="left:{final_score:.1f}%"></div>')
     elif final_score is None:
         grad_note = html.escape(graduation_description(comp))
     scale_html = f"""<div class="scale-wrap">
         <div class="scale-bar">{score_marker}</div>
         <div class="scale-ticks">
-          <div><strong>15–30</strong>轻度检索用户</div>
-          <div><strong>45–55</strong>日常熟手 · 及格</div>
-          <div><strong>65–78</strong>重度高阶玩家</div>
-          <div><strong>85–93</strong>顶级协作大师</div>
+          <div>0 分</div><div>25</div><div>50</div><div>75</div><div>100 分</div>
         </div>
       </div>""" if score_marker else ""
-    cost_usd = m1.get("已定价部分估算金额（美元）")
+    cost_usd = m1.get("已定价部分估算金额（美元）", card.get("priced_subtotal_usd"))
     cost_str = f"约 ${cost_usd:,.0f}" if isinstance(cost_usd, (int, float)) else "—"
 
     hero_subtitle_html = html.escape(sampling_description(rep) or
         f"覆盖 {cov['sessions_evaluated']} 场会话、{cov['total_turns']} 轮，得到 {comp['total_valid_checks']} 道有效判定。")
 
+    usage = ((rep.get("performance") or {}).get("token_usage") or {}).get("combined") or {}
+    usage_note = ""
+    if usage:
+        count = usage["observations"]["total_tokens"]
+        observed_tokens = _fmt_int(usage["observed_tokens"]["total_tokens"])
+        usage_note = (f"<p>本次评测尝试了 {usage['attempts']} 次模型调用，其中 {count} 次有总用量回执，"
+                      f"已知小计为 {observed_tokens} Token。该数与下方历史用量分开统计，无法直接换算订阅额度。</p>")
     return f"""<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -850,16 +796,10 @@ def render_html(data: dict, *, title: str = "2026 年度 AI 协作能力报告")
     white-space: nowrap;
   }}
   .scale-ticks {{
-    display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    display: flex;
+    justify-content: space-between;
     font-size: 11px;
     color: var(--muted);
-    gap: 6px;
-  }}
-  .scale-ticks div strong {{
-    display: block;
-    color: var(--ink-2);
-    font-weight: 600;
   }}
   section {{
     background: var(--surface);
@@ -1146,7 +1086,7 @@ def render_html(data: dict, *, title: str = "2026 年度 AI 协作能力报告")
 <div class="page">
 
   <header class="hero">
-    <div class="eyebrow">else human bench · Personal AI Collaboration Profile (V1)</div>
+    <div class="eyebrow">else human bench · Personal AI Collaboration Profile</div>
     <h1>{html.escape(title)}</h1>
     <p class="subtitle">
       {sampling_design_label(rep)}。{hero_subtitle_html}
@@ -1188,28 +1128,29 @@ def render_html(data: dict, *, title: str = "2026 年度 AI 协作能力报告")
   </section>
 
   <section>
-    <h2><span class="sec-num">02</span>全年使用背景（仅作底色，不直接换算成能力分）</h2>
-    <p>Token 金额和用量反映协作背景。综合分对有来源覆盖的维度按有效样本进度折算。五维有效样本量各满 8 且累计实测满 50 题时，达到毕业口径。</p>
+    <h2><span class="sec-num">02</span>观察期内的使用情况</h2>
+    <p>历史用量和金额只描述使用情况。五维有效样本量各满 8 且累计实测满 50 题时，达到毕业口径。</p>
+    {usage_note}
     <div class="kpi-grid">
       <div class="kpi">
-        <div class="kpi-val">{_fmt_int(m1.get('活跃天数'))} 天</div>
+        <div class="kpi-val">{_fmt_int(m1.get('活跃天数', card.get('active_days')))} 天</div>
         <div class="kpi-lbl">活跃天数（{html.escape(str(date_span[0]))} – {html.escape(str(date_span[1]))}）</div>
       </div>
       <div class="kpi">
-        <div class="kpi-val">{_fmt_int(m1.get('与助手的会话数', cov['sessions_evaluated']))} 场</div>
-        <div class="kpi-lbl">有效会话 · {_fmt_int(m1.get('人类发言轮数', cov['total_turns']))} 轮真人发言</div>
+        <div class="kpi-val">{_fmt_int(m1.get('与助手的会话数', card.get('sessions_total')))} 场</div>
+        <div class="kpi-lbl">真人会话 · {_fmt_int(m1.get('人类发言轮数', card.get('human_turns_total')))} 轮真人发言</div>
       </div>
       <div class="kpi">
         <div class="kpi-val">{_fmt_tokens(m1.get('已记录的总 Token'))}</div>
         <div class="kpi-lbl">原生 Token · API 公开价等值{cost_str}</div>
       </div>
       <div class="kpi">
-        <div class="kpi-val">{m2.get('完整运行的每条真人输入平均步数', '—')} 步</div>
+        <div class="kpi-val">{_fmt_number(m2.get('完整运行的每条真人输入平均步数'))} 步</div>
         <div class="kpi-lbl">每条指令平均驱动工具步数（最高 {_fmt_int(m2.get('完整运行的最多步数'))} 步）</div>
       </div>
       <div class="kpi">
-        <div class="kpi-val">{m4.get('人类交错推进的会话占比（%）', '—')}%</div>
-        <div class="kpi-lbl">会话存在多线交错推进（并行时典型同时 {m4.get('并行时通常同时执行的会话数', '—')} 场）</div>
+        <div class="kpi-val">{_fmt_pct(m4.get('人类交错推进的会话占比（%）'))}</div>
+        <div class="kpi-lbl">会话存在多线交错推进（并行时典型同时 {_fmt_number(m4.get('并行时通常同时执行的会话数'))} 场）</div>
       </div>
       <div class="kpi">
         <div class="kpi-val">{_fmt_int(m5.get('后来被其他会话读取或调用的独立材料数'))} 份</div>
@@ -1220,14 +1161,15 @@ def render_html(data: dict, *, title: str = "2026 年度 AI 协作能力报告")
 
   <section>
     <h2><span class="sec-num">03</span>五维能力画像</h2>
-    {_svg_dimensions_chart(dims)}
+    {_svg_dimensions_chart(dims, rep.get("scoring_version"))}
     <div class="dim-notes-grid">
       {''.join(dim_notes_html)}
     </div>
   </section>
 
   <section>
-    <h2><span class="sec-num">04</span>12 道细分考题拆解：招牌强项 vs 真实短板</h2>
+    <h2><span class="sec-num">04</span>12 道题的得分与样本</h2>
+    <p>题目得分按抽中概率加权。色条和次数统计实际判定，不能直接用次数反推加权分。</p>
     <div class="legend">
       <span><i class="dot" style="background:var(--strong)"></i>高阶 (1.0)</span>
       <span><i class="dot" style="background:#F59E0B"></i>及格 (0.5)</span>
@@ -1250,46 +1192,41 @@ def render_html(data: dict, *, title: str = "2026 年度 AI 协作能力报告")
   </section>
 
   <section>
-    <h2><span class="sec-num">05</span>深度解读：核心优势 × 最值钱的提分杠杆</h2>
+    <h2><span class="sec-num">05</span>可复核的判定</h2>
     <div class="two-col">
       <div class="insight-box strength">
-        <h3>当前最突出的优势项</h3>
+        <h3>出现高阶判定的题目</h3>
         <ul>
           {''.join(strength_items_html)}
         </ul>
       </div>
       <div class="insight-box gap">
-        <h3>最值得优先补齐的短板项</h3>
+        <h3>出现基础或失败判定的题目</h3>
         <ul>
           {''.join(gap_items_html)}
         </ul>
       </div>
     </div>
-    <div class="habits-strip">
-      <h3 style="margin-top:0;">成本最低的高杠杆提分动作</h3>
-      <div class="habits-grid">
-        {''.join(habit_cards_html)}
-      </div>
-    </div>
+    {habits_html}
   </section>
 
   <section>
-    <h2><span class="sec-num">06</span>尺子公平性检验与阶段成长曲线</h2>
-    <h3>跨客户端一致性</h3>
+    <h2><span class="sec-num">06</span>按客户端和月份查看实测题目</h2>
+    <h3>客户端分布</h3>
     <p>
-      各客户端的评估题数与实测分布如下。
+      以下均分按题目加权汇总，综合分则先按维度汇总。各组任务和题型构成可能不同，分差无法单独证明客户端偏差或能力变化。
     </p>
     {_svg_client_fairness(clients)}
 
-    <h3 style="margin-top:20px;">阶段成长轨迹（{html.escape(month_span_title)}）</h3>
+    <h3 style="margin-top:20px;">月度分布（{html.escape(month_span_title)}）</h3>
     <p>{growth_text}</p>
     {_svg_monthly_chart(months)}
   </section>
 
   <footer>
-    <strong>方法与覆盖说明：</strong>本报告由 <code>else human bench</code> 本地离线解析（L1/M v3）与结构化语义评审（L2/L3/计分 v{rep['scoring_version']}，评判模型 <code>{html.escape(rep['judge_model'])}</code>{exec_mode_str}{f"，探针校准：<code>{html.escape(str(routing_info.get('calibration_status')))}</code>" if routing_info.get('calibration_status') else ""}）生成。
-    本次评估 {cov['sessions_evaluated']} 场会话中，{cov['scorable_turns']:,} 轮正文完整可读；另有 {cov['unscorable_evidence_gap_turns']:,} 轮因客户端本地仅存索引无正文（<code>metadata_only</code>），已单独隔离为覆盖缺口、不进分母也不扣分；{cov['excluded_model_only_checks']:,} 次纯模型单方动作已隔离不计分。
-    当前为 V1 个人体检版，待多用户样本校准完成后开放 V2 跨人横比（跨模型裁判偏移将基于探针与聚合计数统一校准）。
+    <strong>方法与覆盖说明：</strong>本报告由 <code>else human bench</code> 本地解析与语义评审（计分 v{rep['scoring_version']}，评判模型 <code>{html.escape(rep['judge_model'])}</code>{exec_mode_str}{f"，探针校准：<code>{html.escape(str(routing_info.get('calibration_status')))}</code>" if routing_info.get('calibration_status') else ""}）生成。
+    本次评估 {cov['sessions_evaluated']} 场会话中，{cov['scorable_turns']:,} 轮可供切分。另有 {cov['unscorable_evidence_gap_turns']:,} 轮缺少可评材料，单列为采集缺口。{cov['excluded_model_only_checks']:,} 次纯模型单方动作已隔离不计分。
+    同一场会话可贡献多道题。有效样本量反映权重差异，无法证明这些题彼此独立。
   </footer>
 
 </div>

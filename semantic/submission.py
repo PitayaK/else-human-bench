@@ -32,7 +32,10 @@ from pipeline.redaction import redact_data, redact_text
 from . import L2_SPEC_VERSION, L3_RUBRIC_VERSION, SCORING_VERSION
 from .context_builder import load_snapshot_sessions
 from .schemas import ACTOR_ATTRIBUTIONS, CHECKS, DIMENSIONS, EVENT_TYPES, EXCLUDED_ATTRIBUTIONS, STAGES, VERDICT_POINTS, normalize_target
-from .scoring import CAPTURE_DEGRADED_GAP_RATIO, aggregate_scores, dimension_status_description
+from .scoring import (
+    CAPTURE_DEGRADED_GAP_RATIO, aggregate_scores, coverage_credit_description,
+    dimension_credit_description, dimension_status_description,
+)
 from .sampler import compute_snapshot_gap_stats
 
 SUBMISSION_SCHEMA_VERSION = "3.0"
@@ -1278,7 +1281,8 @@ def build_and_save_submission(
     """Write a privacy-audited submission using the evaluation and its v3 source snapshot."""
     edir = Path(eval_dir)
     score_report = json.loads((edir / "score_report.json").read_text(encoding="utf-8"))
-    is_research = str(score_report.get("scoring_version", "")).split(".")[0] == "3"
+    # The v3 wire format carries both historical and fixed-denominator scores.
+    is_research = str(score_report.get("scoring_version", "")).split(".")[0] in {"3", "4"}
     if is_research and snapshot_dir is None:
         raise ValueError("Research submissions require M1 telemetry. Supply the bound Phase 1 --snapshot.")
     with (edir / "l2_episodes.jsonl").open(encoding="utf-8") as fh:
@@ -1328,10 +1332,15 @@ def render_submission_preview(payload: dict[str, Any], file_path: Path | str | N
     summaries = "事件与观测覆盖汇总" if is_research else "客户端/月度/深度汇总分布"
 
     total_label = f"{comp['final_score_pct']}%" if comp.get("final_score_pct") is not None else "未评分"
+    versions = payload["submission_meta"].get("bench_versions") or {}
+    scoring_version = versions.get("scoring_version")
     dimension_lines = []
     for dimension, info in dims.items():
         score = info["raw_score_pct"]
-        display = f"{score:.1f}%" if score is not None else dimension_status_description(info)
+        display = f"{score:.1f}%" if score is not None else dimension_status_description(info, scoring_version)
+        credit_note = dimension_credit_description(info, scoring_version)
+        if credit_note and comp.get("final_score_pct") is not None:
+            display += f"，{credit_note}"
         dimension_lines.append(f"{dimension} {display}")
     dim_str = " / ".join(dimension_lines)
     lines = [
@@ -1339,6 +1348,8 @@ def render_submission_preview(payload: dict[str, Any], file_path: Path | str | N
         f"- **将包含**：五维与 12 题聚合计数（综合 `{total_label}`，{dim_str}，有效题 `N={n}`）、{summaries}、M1–M5 汇总数字（{cov['sessions_evaluated']} 场 / 活跃 {m1.get('active_days', '—')} 天）、以及裁判校准信息（`{jc.get('l3_model')}` / `{jc.get('execution_mode')}`）。",
         "- **绝不包含**：任何对话原文、摘录、判分理由、本地路径、项目名、会话 ID、邮箱或问卷自填信息。",
     ]
+    if is_research and comp.get("final_score_pct") is not None:
+        lines.append(f"- 计分 v{scoring_version}。{coverage_credit_description(versions)}")
     if file_path:
         lines.append(f"- **本地文件**：`{redact_text(str(file_path))}`（你可以随时打开核查完整内容）")
     return "\n".join(lines)

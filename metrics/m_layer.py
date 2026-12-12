@@ -11,7 +11,7 @@ from .run_steps import run_exclusion_reason, run_statistics
 from .usage import UNPRICED_REASON_LABELS, tokens
 
 DEPTH_BINS = ("turn_1", "turn_2_5", "turn_6_20", "turn_21_plus")
-METRICS_REVISION = 3
+METRICS_REVISION = 4
 DOMAIN_LABELS = {"backend_code": "后端代码", "frontend_ui": "前端界面", "docs_content": "文档内容",
                  "config_scripts": "配置脚本", "data_tables": "数据表格", "media_design": "视觉音视频",
                  "other": "其他文件"}

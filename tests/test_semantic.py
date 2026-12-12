@@ -355,7 +355,7 @@ class SemanticPipelineTests(unittest.TestCase):
             ]
             return l2, l3
 
-        # Case 1: Three-tier scoring + n2 = 4 (< 8) -> alpha = 0.5, BASIC=0.5, STRONG=1.0, FAIL=0.0
+        # Case 1: n2 = 4 earns 4/5 of the observed score, still below the display line of 8.
         # Also verify model_only_uncredited entries are strictly excluded from denominator!
         specs_small = (
             [("D1-C1", "STRONG")] * 5
@@ -379,7 +379,8 @@ class SemanticPipelineTests(unittest.TestCase):
         self.assertAlmostEqual(rep["dimensions"]["D4"]["raw_score"], 0.5)
         self.assertIsNone(rep["dimensions"]["D2"]["raw_score_pct"])
         self.assertEqual(rep["dimensions"]["D2"]["observed_score_pct"], 62.5)
-        self.assertAlmostEqual(rep["composite"]["final_score_pct"], 71.25)
+        self.assertEqual(rep["dimensions"]["D2"]["credit_score_pct"], 50)
+        self.assertAlmostEqual(rep["composite"]["final_score_pct"], 75)
         self.assertEqual(rep["composite"]["graduation_status"], "provisional_partial_coverage")
 
         # Case 2: n2 = 8 (>= 8) -> 100% independent! Even if other 4 dims are 0% or 100%, S2_eff == R2!

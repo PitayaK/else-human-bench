@@ -30,7 +30,6 @@ DIMENSIONS = {
         "name": "批判追问与排错纠偏",
         "en_name": "Critical Steering & Troubleshooting",
         "passive": True,
-        "independence_threshold": 8,
         "checks": ("D2-C1", "D2-C2", "D2-C3"),
     },
     "D3": {
@@ -215,6 +214,12 @@ def normalize_target(value: str) -> str:
     return raw.strip("-") or "default"
 
 
+def event_identity(event_type: str, target: str, turns: list[int]) -> tuple[str, str, int | None]:
+    """A separate release of the same object has its own decision boundary."""
+    cutoff = max(turns) if event_type == "delivery_or_release_gate" and turns else None
+    return event_type, normalize_target(target), cutoff
+
+
 def validate_l2_window(
     payload: dict,
     expected_indices: list[int],
@@ -240,7 +245,7 @@ def validate_l2_window(
         u_start, u_end = ep.get("u_start"), ep.get("u_end")
         stage = ep.get("stage")
         is_sim = ep.get("is_sim")
-        if not isinstance(u_start, int) or not isinstance(u_end, int):
+        if type(u_start) is not int or type(u_end) is not int:
             errors.append(f"Episode #{idx} u_start/u_end must be integers.")
             continue
         if u_start > u_end:
@@ -276,7 +281,7 @@ def validate_l2_window(
             if et not in EVENT_TYPES:
                 errors.append(f"Episode #{idx} event #{ev_i} has unknown event_type {et!r}.")
             t_indices = ev.get("turn_indices")
-            if not isinstance(t_indices, list) or not t_indices or not all(isinstance(x, int) for x in t_indices):
+            if not isinstance(t_indices, list) or not t_indices or not all(type(x) is int for x in t_indices):
                 errors.append(f"Episode #{idx} event #{ev_i} turn_indices must be a non-empty list of ints.")
             else:
                 out_of_range = [x for x in t_indices if x not in expected_set]
@@ -286,8 +291,19 @@ def validate_l2_window(
                     errors.append(
                         f"Episode #{idx} event #{ev_i} has its decision cutoff outside episode span [{u_start}, {u_end}]."
                     )
+                elif et == "cross_session_handoff" and max(t_indices) > 2:
+                    errors.append(f"Episode #{idx} event #{ev_i} cross_session_handoff is limited to turns 1 and 2.")
+                elif et == "external_fault_report" and len(t_indices) != 1:
+                    errors.append(
+                        f"Episode #{idx} event #{ev_i} external_fault_report must cite only the first actual "
+                        "fault report or troubleshooting request, excluding announcements and follow-ups."
+                    )
             if not isinstance(ev.get("target"), str) or not ev["target"].strip():
                 errors.append(f"Episode #{idx} event #{ev_i} must have a non-empty target.")
+            if not isinstance(ev.get("evidence_note", ""), str):
+                errors.append(f"Episode #{idx} event #{ev_i} evidence_note must be a string.")
+        if not isinstance(ep.get("goal_summary", ""), str):
+            errors.append(f"Episode #{idx} goal_summary must be a string.")
 
     if covered != expected_indices:
         missing = sorted(expected_set - set(covered))
@@ -310,7 +326,7 @@ def validate_l2_session(episodes: list[dict], total_turns: int) -> list[str]:
         u_start, u_end = ep.get("u_start"), ep.get("u_end")
         status = ep.get("evidence_status")
         stage = ep.get("stage")
-        if not isinstance(u_start, int) or not isinstance(u_end, int) or u_start > u_end:
+        if type(u_start) is not int or type(u_end) is not int or u_start > u_end:
             errors.append(f"Episode #{idx} invalid bounds [{u_start}, {u_end}].")
             continue
         if u_start != prev_end + 1:
@@ -409,6 +425,8 @@ def validate_l3_output(
             errors.append(
                 f"Check #{idx} sets actor_attribution={attr!r} (not human-attributed) but verdict={verdict!r}; must use EXCLUDED_MODEL_ONLY."
             )
+        elif verdict == "EXCLUDED_MODEL_ONLY" and attr not in EXCLUDED_ATTRIBUTIONS:
+            errors.append(f"Check #{idx} EXCLUDED_MODEL_ONLY cannot have a human actor_attribution.")
         allowed_turns = valid_turn_indices[candidate_id] if isinstance(valid_turn_indices, dict) else valid_turn_indices
         if not isinstance(turns, list) or (verdict in SCORED_VERDICTS and not turns):
             errors.append(f"Check #{idx} scored verdict ({verdict}) must cite non-empty evidence_turns.")
@@ -416,9 +434,10 @@ def validate_l3_output(
             errors.append(f"Check #{idx} cites turn outside episode context: {turns}.")
         elif candidate.get("event_turn_indices") and any(t > max(candidate["event_turn_indices"]) for t in turns):
             errors.append(f"Check #{idx} cites turns after the human decision.")
-        if verdict in (*SCORED_VERDICTS, "EXCLUDED_MODEL_ONLY") and (
-            not isinstance(item.get("reason"), str) or not item["reason"].strip()
-        ):
+        elif (cid in {"D2-C2", "D3-C2"} and verdict in SCORED_VERDICTS and candidate.get("event_turn_indices")
+              and not set(turns).intersection(candidate["event_turn_indices"])):
+            errors.append(f"Check #{idx} {cid} must cite at least one of this candidate's report or feedback turns.")
+        if not isinstance(item.get("reason"), str) or not item["reason"].strip():
             errors.append(f"Check #{idx} must include a concise reason.")
 
     for missing in sorted(expected.keys() - seen):

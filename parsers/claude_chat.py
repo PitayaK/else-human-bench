@@ -161,12 +161,24 @@ def _session(obj,path,audit, *, project_observation=None):
         touch(owner,ts)
         text,_,_=parts(content)
         prose=text if text.strip() else msg.get("text")
-        if prose:
+        blocks = content if isinstance(content,list) else []
+        # A single native reply can straddle the next human choice. Its text
+        # fragments share a message ID but have distinct completion times.
+        if text.strip() and blocks:
+            available = ts
+            for block in blocks:
+                if not isinstance(block, dict):
+                    continue
+                available = max(available, utc(block.get("start_timestamp")) or ts,
+                                utc(block.get("stop_timestamp")) or ts)
+                if block.get("type") == "text":
+                    add_text(owner, block.get("text"), available, msg.get("uuid"), msg.get("parent_message_uuid"))
+                    touch(owner, available)
+        elif prose:
             add_text(owner,prose,ts,msg.get("uuid"),msg.get("parent_message_uuid"))
         elif msg.get("uuid"):
             owner.setdefault("messages", []).append(dict(id=msg["uuid"], role="assistant", timestamp=ts,
                 text="", visibility="metadata", parent_id=msg.get("parent_message_uuid")))
-        blocks = content if isinstance(content,list) else []
         returned = {b["tool_use_id"] for b in blocks if isinstance(b,dict) and b.get("type") == "tool_result"
                     and isinstance(b.get("tool_use_id"),str)}
         for block_index,block in enumerate(blocks):
@@ -189,7 +201,8 @@ def _session(obj,path,audit, *, project_observation=None):
                                 run_boundary={"basis":"claude_chat_call_in_terminal_generation","id":run,
                                               "block_index":block_index,"stop_reason":msg["stop_reason"]})
                 if end:
-                    step["ended_at"]=end
+                    # This finishes declaring a tool, not executing it.
+                    step["declaration_ended_at"]=end
                 owner["steps"].append(step)
                 if cid:
                     tools[cid]=(step,owner)
@@ -199,7 +212,7 @@ def _session(obj,path,audit, *, project_observation=None):
                     step,source=item
                     finish_step(step,block.get("content"),failed=block.get("is_error") if isinstance(block.get("is_error"),bool) else None)
                     # Results often have no own clock; do not invent an ending before the call.
-                    if end:
+                    if end and end >= max(step["timestamp"], step.get("declaration_ended_at") or step["timestamp"]):
                         step["ended_at"]=end
                         touch(source,end)
     if not turns:

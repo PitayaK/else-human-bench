@@ -27,6 +27,33 @@ def msg(id,role,sec,text,parent=None,**kw):
 
 
 class ClaudeChat(unittest.TestCase):
+    def test_partial_reply_and_declaration_are_not_early_proof_of_a_result(self):
+        from semantic.context_builder import build_session_view
+        from semantic.l3_judge import _render_episode_prompt
+        from tests.test_l1 import cleaned
+        for result_end in (None, "2026-04-01T00:00:06Z"):
+            with self.subTest(result_end=result_end):
+                reply = msg("a", "assistant", 2, "", "u", content=[
+                    dict(type="text", text="I will check.", stop_timestamp="2026-04-01T00:00:03Z"),
+                    dict(type="tool_use", name="Bash", id="tool", input={"command":"pytest"},
+                         start_timestamp="2026-04-01T00:00:03Z", stop_timestamp="2026-04-01T00:00:04Z"),
+                    dict(type="tool_result", tool_use_id="tool", is_error=False, stop_timestamp=result_end),
+                    dict(type="text", text="The checks passed.", stop_timestamp="2026-04-01T00:00:07Z"),
+                ])
+                source = claude_chat._session(dict(uuid=SID, chat_messages=[
+                    msg("u", "human", 1, "test"), reply, msg("v", "human", 5, "release", "a"),
+                    msg("w", "human", 8, "review", "v")]), Path("fixture"), {})
+                rows, _ = cleaned(source)
+                view = build_session_view(rows, rows[0])
+                arc = {"ep_uid":"test:arc", "u_start":1, "u_end":2, "stage":"S4"}
+                early, _ = _render_episode_prompt(view, arc, [])
+                self.assertIn("I will check.", early)
+                self.assertNotIn("The checks passed.", early)
+                self.assertNotIn("TEST[ok]", early)
+                late, _ = _render_episode_prompt(view, dict(arc, u_end=3), [])
+                self.assertIn("The checks passed.", late)
+                self.assertEqual("TEST[ok]" in late, result_end is not None)
+
     def test_crc_cache_endpoint_and_branch_owners(self):
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp);folder=root/"Library/Application Support/Claude/Cache/Cache_Data"

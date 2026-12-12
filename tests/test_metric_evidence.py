@@ -15,6 +15,15 @@ class EvidenceMetrics(unittest.TestCase):
         self.assertEqual(replayed["M3"]["workspaces_count"], 1)
         self.assertEqual(replayed["M3"]["sessions_without_workspace"], 1)
 
+    def test_windows_home_does_not_become_a_project_after_path_normalization(self):
+        home = r"C:\Users\tester"
+        rows = [session("home", turn(0), workspace=home, source_home=home),
+                session("root", turn(2), workspace="C:/", source_home=home),
+                session("repo", turn(4), workspace=home + r"\project", source_home=home)]
+        raw, _ = compute(rows, home="/Users/someone-else")
+        self.assertEqual(raw["M3"]["workspaces"], {"C:/Users/tester/project": 1})
+        self.assertEqual(raw["M3"]["sessions_without_workspace"], 2)
+
     def test_m2_reports_the_same_steps_with_full_or_missing_timing_evidence(self):
         sparse = turn(0, step(2), step(140), secs=160)
         sparse.update(native_turn_id="run", event_id="event")

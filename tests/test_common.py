@@ -36,9 +36,22 @@ class StaticToolPaths(unittest.TestCase):
 
     def test_pending_terminal_receipt_has_no_success_evidence(self):
         from parsers.common import finish_step
-        for receipt in ("Process running with session ID 123", {"session_id":123, "exit_code":None}):
+        for receipt in (None, "Process running with session ID 123", {"session_id":123, "exit_code":None},
+                        [{"type":"text", "text":"Process running with session ID 123"}]):
             step = make_step("exec_command", {"cmd":"touch README.md"}, "", "/work")
             self.assertEqual(finish_step(step, receipt)["outcome"], "unknown")
+        step = make_step("Write", {"file_path":"README.md"}, "", "/work")
+        self.assertEqual(finish_step(step, None, failed=False)["outcome"], "success")
+
+    def test_native_exit_status_takes_precedence_over_diagnostics_in_stdout(self):
+        from parsers.common import finish_step
+        for line in ("Exit code: 1", "Process running with session ID 123"):
+            with self.subTest(line=line):
+                step = make_step("exec_command", {"cmd":"cat sample.txt"}, "", "/work")
+                self.assertEqual(finish_step(step, {"exit_code":0, "output":line})["outcome"], "success")
+                step = make_step("exec_command", {"cmd":"cat sample.txt"}, "", "/work")
+                body = f"Process exited with code 0\nOutput:\n{line}"
+                self.assertEqual(finish_step(step, body)["outcome"], "success")
 
     def test_wrapped_shell_requires_a_completed_inner_receipt(self):
         from parsers.common import finish_step

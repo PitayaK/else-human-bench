@@ -10,6 +10,48 @@ from tests.test_l1 import cleaned, fixture
 
 
 class EventIdentity(unittest.TestCase):
+    def test_mirror_completion_never_borrows_the_launch_timestamp(self):
+        for completed_at in (None, "2026-02-01T13:00:20Z"):
+            a = fixture("same", ["inspect", "release"], source_path="/store")
+            launch = a["turns"][0]
+            launch.update(user_message_id="u", assistant_text="full primary message")
+            a["turns"][1]["user_message_id"] = "v"
+            b = copy.deepcopy(a)
+            b["turns"][0]["assistant_text"] = ""
+            step = make_step("exec_command", {"cmd":"pytest"}, launch["timestamp"], "/work", "check")
+            pending = finish_step(dict(step), {"session_id": 7, "exit_code": None})
+            pending["ended_at"] = "2026-02-01T13:00:05Z"
+            launch["steps"] = [pending]
+            done = finish_step(dict(step), {"exit_code": 0})
+            if completed_at:
+                done["ended_at"] = completed_at
+            b["turns"][0]["steps"] = [done]
+            records, _ = mirrors([a, b])
+            rows, _ = cleaned(*records)
+            path = branch_context(rows, "codex", "same", rows[0]["turns"][1]["event_id"],
+                                  at_submission=True, include_execution_evidence=True)
+            self.assertEqual(path[0]["steps"][0]["outcome"], "success" if completed_at else "unknown")
+            self.assertEqual(rows[0]["turns"][0]["steps"][0].get("ended_at"), completed_at)
+
+    def test_disagreeing_mirror_receipts_cannot_prove_a_successful_write(self):
+        from metrics.m_layer import compute
+        a = fixture("same", ["prompt"], source_path="/store")
+        turn = a["turns"][0]
+        turn["user_message_id"] = "one"
+        step = make_step("Write", {"file_path":"README.md"}, turn["timestamp"], "/work", "change")
+        turn["steps"] = [finish_step(step, "ok", failed=False)]
+        b = copy.deepcopy(a)
+        finish_step(b["turns"][0]["steps"][0], "failed", failed=True)
+        for order in ((a,b), (b,a), (a,b,a)):
+            records, _ = mirrors([copy.deepcopy(r) for r in order])
+            rows, _ = cleaned(*records)
+            step, = rows[0]["turns"][0]["steps"]
+            self.assertEqual(step["outcome"], "unknown")
+            self.assertTrue(step["mirror_outcome_conflict"])
+            raw, _ = compute(rows)
+            self.assertEqual(raw["M1"]["steps_without_outcome"], 1)
+            self.assertEqual(raw["M3"]["file_write_operations"], 0)
+
     def test_mirrors_merge_only_identified_loose_calls_and_count_assigned_once(self):
         a = fixture("same", ["prompt"], source_path="/store")
         t = a["turns"][0]

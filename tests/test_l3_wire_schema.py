@@ -44,6 +44,7 @@ class L3WireSchemaTests(unittest.TestCase):
 
     def test_conflicts_missing_verdicts_and_out_of_context_evidence_still_fail(self):
         for row in (
+            {**self.compact, "verdict": "EXCLUDED_MODEL_ONLY"},
             {**self.compact, "target": None},
             {**self.compact, "check_id": "D3-C3"},
             {**self.compact, "event_type": "revision_feedback"},
@@ -62,3 +63,15 @@ class L3WireSchemaTests(unittest.TestCase):
             with self.subTest(payload=payload):
                 hydrated = hydrate_l3_response(payload, [self.candidate])
                 self.assertTrue(validate_l3_output(hydrated, [self.candidate], {1, 2}))
+
+    def test_no_opportunity_also_requires_a_reason_and_model_only_requires_model_attribution(self):
+        conditional = {**self.candidate, "check_id": "D3-C3"}
+        for verdict, actor, reason, expected in (
+            ("NO_OPPORTUNITY", "human_authored", None, False),
+            ("NO_OPPORTUNITY", "human_authored", "无外溢风险", True),
+            ("EXCLUDED_MODEL_ONLY", "human_authored", "助手自行核验", False),
+            ("EXCLUDED_MODEL_ONLY", "model_only_uncredited", "助手自行核验", True),
+        ):
+            row = {**self.compact, "verdict": verdict, "actor_attribution": actor, "reason": reason}
+            payload = hydrate_l3_response({"checks": [row]}, [conditional])
+            self.assertEqual(not validate_l3_output(payload, [conditional], {1, 2}), expected)

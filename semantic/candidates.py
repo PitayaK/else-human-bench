@@ -8,7 +8,16 @@ import re
 from pipeline.redaction import redact_text
 
 from .context_builder import SessionView
-from .schemas import CHECKS, EVENT_TO_CHECKS, normalize_target
+from .schemas import CHECKS, EVENT_TO_CHECKS, event_identity
+
+
+def human_event_turns(view: SessionView, event: dict, start: int) -> list[int]:
+    """Exclude upstream instructions without promoting older background to a new decision."""
+    indices = list(event.get("turn_indices") or [])
+    if event.get("event_type") not in ("framing_request", "constrained_change"):
+        return indices
+    human = [i for i in indices if not ((turn := view.turn_by_index(i)) and turn.possible_text_sources)]
+    return human if human and max(human) >= start else []
 
 
 def candidate_inventory(session_view: SessionView, episode: dict) -> tuple[list[dict], dict[str, int]]:
@@ -17,22 +26,16 @@ def candidate_inventory(session_view: SessionView, episode: dict) -> tuple[list[
         return [], {}
     excluded: dict[str, int] = {}
     candidates: list[dict] = []
-    seen: set[tuple[str, str]] = set()
+    seen: set[tuple[str, str, int | None]] = set()
     for ev in episode.get("events") or []:
         et = ev.get("event_type")
         target = str(ev.get("target") or "default")
-        ev_turns = list(ev.get("turn_indices") or [])
-        if et in ("framing_request", "constrained_change"):
-            human_turns = [
-                ti
-                for ti in ev_turns
-                if not (session_view.turn_by_index(ti) and session_view.turn_by_index(ti).possible_text_sources)
-            ]
-            if not human_turns:
-                continue
-            ev_turns = human_turns
+        ev_turns = human_event_turns(session_view, ev, episode.get("u_start", 1))
+        if not ev_turns:
+            continue
+        _, normalized, cutoff = event_identity(et, target, ev_turns)
         for cid in EVENT_TO_CHECKS.get(et, ()):
-            dedupe_key = (cid, normalize_target(target))
+            dedupe_key = (cid, normalized, cutoff)
             if dedupe_key in seen:
                 continue
             if cid in {"D1-C1", "D1-C3"} and ev_turns and set(ev_turns) <= (session_view.project_openings | session_view.unverified_attachment_openings):

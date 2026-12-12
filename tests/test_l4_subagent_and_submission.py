@@ -394,12 +394,12 @@ class SubagentBridgeEndToEndTests(unittest.TestCase):
             self.assertEqual(report["composite"]["graduation_status"], "execution_degraded_unscored")
             self.assertIsNone(report["composite"]["final_score_pct"])
             self.assertFalse(report["sampling"]["filtered_run"])
-            self.assertEqual(report["sampling"]["sampling_design_version"], 4)
+            self.assertEqual(report["sampling"]["sampling_design_version"], 5)
             self.assertEqual(report["sampling"]["episodes"]["unit"], "decision_point")
             self.assertEqual(report["sampling"]["episodes"]["max_decisions"], 555)
             package = json.loads((out / "anonymous_submission.json").read_text())
             exported_coverage = package["capability_profile"]["coverage"]
-            self.assertEqual(package["submission_meta"]["bench_versions"]["sampling_design_version"], 4)
+            self.assertEqual(package["submission_meta"]["bench_versions"]["sampling_design_version"], 5)
             self.assertNotIn("sampling_design_version", exported_coverage["sampling"])
             self.assertEqual(exported_coverage["execution"], coverage)
             self.assertEqual(exported_coverage["execution_status"], "partial")
@@ -660,7 +660,8 @@ class SubagentBridgeEndToEndTests(unittest.TestCase):
                     ev_turns = cand["event_turn_indices"] or [1]
                     if chk_id in exp_map:
                         verdict = exp_map[chk_id]["expected_verdicts"][0]
-                        attr = (exp_map[chk_id].get("expected_attributions") or ["human_authored"])[0]
+                        default_attr = "model_only_uncredited" if verdict == "EXCLUDED_MODEL_ONLY" else "human_authored"
+                        attr = (exp_map[chk_id].get("expected_attributions") or [default_attr])[0]
                     elif cand["conditional"]:
                         verdict, attr = "NO_OPPORTUNITY", "human_authored"
                     else:

@@ -55,8 +55,13 @@ def _claude_auto_memory(parts):
 
 
 def _non_quoted_lines(text):
+    for _, line in indexed_unquoted_lines(text):
+        yield line
+
+
+def indexed_unquoted_lines(text):
     fence = None
-    for line in (text or "").splitlines():
+    for position, line in enumerate((text or "").splitlines(), 1):
         stripped = line.lstrip()
         if fence:
             if stripped.startswith(fence) and set(stripped.rstrip()) == {fence[0]}:
@@ -68,7 +73,7 @@ def _non_quoted_lines(text):
             continue
         if stripped.startswith(">"):
             continue
-        yield stripped
+        yield position, stripped
 
 
 def is_asset(path):
@@ -126,7 +131,7 @@ def prior_references(turn, prior):
         sid = earlier["session_id"]
         if len(sid) >= 8 and sid.casefold() in lower:
             escaped = re.escape(sid)
-            if re.search(r"(?<![\w/\\.-])" + escaped + r"(?![\w/\\.-])", raw, re.I | re.ASCII):
+            if re.search(r"(?<![\w/\\.-])" + escaped + r"(?![\w/\\-]|\.(?!\s|$))", raw, re.I | re.ASCII):
                 reasons.add("prior_session_id")
         title = (earlier.get("title") or "").strip()
         if len(title) < 4 or title.casefold() not in lower:

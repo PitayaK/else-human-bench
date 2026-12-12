@@ -10,7 +10,7 @@ import shlex
 import unicodedata
 
 from parsers.common import usage
-from .context import identify, identity_scope, remember_view
+from .context import identify, identity_scope, remember_view, submission_time
 from .run_identity import identifier, merge_run_boundary, run_boundary
 
 
@@ -45,6 +45,28 @@ def _sum_messages(records):
     return usage(**{k: sum(r[k] for r in records) for k in fields})
 
 
+def _merge_call(target, other):
+    """Two observations with the same native call ID in a verified mirror."""
+    merge_run_boundary(target, other)
+    final = {s.get("outcome") for s in (target, other)} & {"success", "error"}
+    if len(final) == 2 or target.get("mirror_outcome_conflict") or other.get("mirror_outcome_conflict"):
+        target.update(outcome="unknown", is_error=False, mirror_outcome_conflict=True)
+    elif final and target.get("outcome") not in final:
+        # A launch acknowledgement can have its own time and payload. Neither
+        # proves that the newly recovered result had arrived by that same time.
+        target.update(outcome=other["outcome"], is_error=other["outcome"] == "error")
+        for field in ("result", "result_ref", "result_locator", "ended_at", "end_observed",
+                      "result_visible_at", "receipt_visibility"):
+            if field in other:
+                target[field] = other[field]
+            else:
+                target.pop(field, None)
+        if other.get("wrapper_evidence") == "inner_exit_code":
+            for field in ("wrapper_evidence", "is_write", "target_paths", "read_paths", "write_paths", "invoked_paths"):
+                if field in other:
+                    target[field] = other[field]
+
+
 def _merge_native_turn(original, other, *, branch=False):
     """Merge observed execution once; retain a separate semantic branch view."""
     known = {s.get("call_id"): s for s in original["steps"] if s.get("call_id")}
@@ -57,11 +79,7 @@ def _merge_native_turn(original, other, *, branch=False):
             original["steps"].append(added)
             known[call_id] = added
         elif not branch:
-            consistent = merge_run_boundary(known[call_id], step)
-            if known[call_id].get("outcome") == "unknown" and step.get("outcome") in ("success", "error"):
-                known[call_id].update(step)
-                if not consistent:
-                    known[call_id]["run_boundary_conflict"] = True
+            _merge_call(known[call_id], step)
     if other.get("usage_by_message"):
         messages = original.setdefault("usage_by_message", {})
         for mid, record in other["usage_by_message"].items():
@@ -489,6 +507,15 @@ def clean(candidates, *, home, since, until=None):
     """Mutates private parser records, returning kept standard sessions and an audit."""
     candidates = [s for s in candidates if s.get("turns") and not s.get("is_system_noise")]
     for session in candidates:
+        # Use the human submission clock for windowing, activity and evidence.
+        # Keep the queue delivery clock as source evidence for native runs.
+        for turn in session["turns"]:
+            submitted = submission_time(turn)
+            if submitted and submitted != turn["timestamp"]:
+                turn["delivered_at"] = turn["timestamp"]
+                turn["timestamp"] = submitted
+                if turn.get("ended_at") and turn.get("duration_sec") is not None:
+                    turn["duration_sec"] = (instant(turn["ended_at"]) - instant(submitted)).total_seconds()
         identify(session)
     candidates, background = _background(candidates)
     def counts(rows):
