@@ -1,9 +1,11 @@
 """Offline unit tests for Phase 2.5a: host-first dual-role model routing & 100% synthetic micro-canary."""
 from __future__ import annotations
 
+import io
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -25,7 +27,8 @@ from semantic.canary import (
 from semantic.context_builder import SessionView, TurnView
 from tests.semantic_fixtures import prompt_candidates, scripted_checks
 from semantic.l3_judge import build_candidate_checks
-from semantic.llm_client import ClaudeCLIBackend, CodexCLIBackend, LLMBackend, LLMCallResult, LLMError, create_backend
+from semantic.llm_client import (ClaudeCLIBackend, CodexCLIBackend, LLMBackend, LLMCallResult,
+                                 LLMError, MeteredBackend, _request_tokens, create_backend)
 from semantic.model_router import (
     ModelCandidate,
     detect_host_harness,
@@ -181,6 +184,42 @@ class SyntheticCanaryPrivacyTests(unittest.TestCase):
 
 
 class HostDetectionAndPaidApiGuardTests(unittest.TestCase):
+    def test_explicit_openrouter_credentials_and_same_named_http_models_remain_isolated(self):
+        endpoint = "https://openrouter.ai/api/v1"
+        with patch.dict(os.environ, {"OPENROUTER_API_KEY": "fictional-routing-key"}, clear=True):
+            with self.assertRaisesRegex(LLMError, "explicitly set"):
+                create_backend("openai_http", model="fixture")
+            with self.assertRaisesRegex(LLMError, "explicitly set"):
+                create_backend("openai_http", model="fixture", base_url="https://another.invalid/v1")
+            os.environ["OPENAI_API_KEY"] = "fictional-other-key"
+            first = create_backend("openai_http", model="fixture", base_url=endpoint)
+            second = create_backend("openai_http", model="fixture", base_url="https://another.invalid/v1")
+            self.assertEqual(first.api_key, "fictional-routing-key")
+            self.assertEqual(second.api_key, "fictional-other-key")
+            self.assertEqual(first.model_id, second.model_id)
+            self.assertNotEqual(first.cache_model_id, second.cache_model_id)
+            self.assertNotIn("another.invalid", second.cache_model_id)
+            self.assertEqual(MeteredBackend(first).cache_model_id, first.cache_model_id)
+            with tempfile.TemporaryDirectory() as tmp, SemanticCache(Path(tmp) / "cache.sqlite") as cache:
+                for backend, expected_calls in ((first, 19), (second, 19), (first, 0)):
+                    handler = ScriptedBackend("fixture", _perfect_canary_handler())
+                    with patch.object(backend, "_call_once", handler._call_once):
+                        result = probe_l2_candidate(backend, cache=cache, workers=1)
+                        self.assertTrue(result["passed"])
+                        self.assertEqual(handler.calls, expected_calls)
+
+    def test_router_checks_stored_cli_login_even_when_calibration_is_skipped(self):
+        api_login = subprocess.CompletedProcess([], 0, stdout="", stderr="Logged in using an API key")
+        with patch("semantic.llm_client.subprocess.run", return_value=api_login), \
+                patch("semantic.model_router.instantiate_candidate") as instantiate:
+            with self.assertRaisesRegex(LLMError, "subscription login"):
+                resolve_routed_backends(backend="codex_cli", skip_canary=True,
+                                        find_binary=lambda name: "fake-cli")
+            instantiate.assert_not_called()
+            with patch("semantic.llm_client._find_binary", return_value="fake-cli"):
+                with self.assertRaisesRegex(LLMError, "subscription login"):
+                    create_backend("codex_cli")
+
     def test_host_env_marker_overrides_priority(self) -> None:
         h, reason = detect_host_harness(
             env={"CLAUDECODE": "1"},
@@ -311,6 +350,50 @@ class DynamicCandidateDiscoveryTests(unittest.TestCase):
 
 
 class CanaryProberAndEscalationTests(unittest.TestCase):
+    def test_non_auth_probe_failure_does_not_send_work_to_another_host(self):
+        tried = []
+        def factory(cand):
+            tried.append(cand.backend_name)
+            def unavailable(_schema, _prompt):
+                raise LLMError("model_not_found")
+            return ScriptedBackend(cand.describe(), unavailable)
+        with self.assertRaisesRegex(LLMError, "failed to execute"):
+            resolve_routed_backends(backend="auto", env={"CLAUDECODE": "1"},
+                                    find_binary=lambda name: name, canary_cache_path=None,
+                                    canary_workers=1, backend_factory=factory)
+        self.assertEqual(tried, ["claude_cli", "claude_cli"])
+
+    def test_canary_usage_is_current_run_only_and_tracks_cold_and_warm_cost(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            args = dict(backend="claude_cli", canary_cache_path=Path(tmp) / "cache.sqlite",
+                        canary_workers=3, backend_factory=lambda c: ScriptedBackend(
+                            c.describe(), _perfect_canary_handler()))
+            first = resolve_routed_backends(**args).to_dict()
+            self.assertEqual(first["canary_usage"]["attempts"], 42)
+            self.assertEqual(first["l2_attempts"][0]["token_usage"]["attempts"], 19)
+            self.assertEqual(first["l3_attempts"][0]["token_usage"]["attempts"], 23)
+            self.assertIsNone(first["canary_usage"]["observed_tokens"]["total_tokens"])
+            warm = resolve_routed_backends(**args).to_dict()
+            self.assertEqual(warm["canary_usage"]["attempts"], 0)
+            self.assertTrue(warm["l2_canary"]["cached"])
+            self.assertTrue(warm["l3_canary"]["cached"])
+
+    def test_incomplete_probe_does_not_persist_an_outage(self):
+        perfect = _perfect_canary_handler()
+        def partial(schema_name, prompt):
+            if "syn-SYN-02" in prompt:
+                raise LLMError("429 rate limit")
+            return perfect(schema_name, prompt)
+        with tempfile.TemporaryDirectory() as tmp, SemanticCache(Path(tmp) / "cache.sqlite") as cache:
+            for probe in (probe_l2_candidate, probe_l3_candidate):
+                with self.subTest(probe=probe.__name__):
+                    failed = probe(ScriptedBackend("same", partial), cache=cache, workers=1, max_retries=1)
+                    self.assertEqual(failed["valid_cases"], 19)
+                    self.assertFalse(failed["passed"])
+                    fresh = probe(ScriptedBackend("same", perfect), cache=cache, workers=1)
+                    self.assertFalse(fresh["cached"])
+                    self.assertTrue(fresh["passed"])
+
     def test_canary_pass_and_zero_call_cache_hit(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             cache = SemanticCache(Path(tmp) / "canary.sqlite")
@@ -468,6 +551,113 @@ class CanaryProberAndEscalationTests(unittest.TestCase):
             self.assertEqual(decision.calibration_status, "calibrated")
             # Fast-failed on very first case of haiku (1 call total!), never retried or tried sonnet!
             self.assertEqual(claude_calls, 1)
+            self.assertEqual(decision.canary_usage["attempts"], 43)
+
+
+class NativeTokenUsageTests(unittest.TestCase):
+    def test_explicit_api_meter_preserves_usage_for_malformed_and_retried_replies(self):
+        def response(content):
+            return io.BytesIO(json.dumps({"choices": [{"message": {"content": content}}],
+                                          "usage": {"prompt_tokens": 10, "completion_tokens": 2}}).encode())
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "fictional-credential"}, clear=True), \
+                patch("semantic.model_router.subscription_cli_ready", side_effect=AssertionError), \
+                patch("semantic.llm_client.time.sleep"), \
+                patch("semantic.llm_client.urllib.request.urlopen", side_effect=[
+                    response("unauthorized is the word to review"), response("{}")]):
+            route = resolve_routed_backends(backend="openai_http", model="example", skip_canary=True)
+            meter = MeteredBackend(route.l3_backend)
+            result = meter.complete_json(system_prompt="", user_prompt="", schema={},
+                                         schema_name="fixture", max_retries=2)
+        self.assertEqual(result.attempts, 2)
+        self.assertEqual(meter.usage["observed_tokens"]["total_tokens"], 24)
+        self.assertEqual(meter.usage["attempts_with_usage"], 2)
+
+    def test_pipeline_counts_a_shared_batch_once_and_excludes_local_cache_replays(self):
+        views = [SessionView("synthetic", str(i), [
+            TurnView(1, f"t{i}", None, "Choose the two-column layout.", "complete", "scorable")
+        ]) for i in range(3)]
+
+        class Batch(LLMBackend):
+            model_id = "fixture"
+            backend_name = "codex_cli"
+
+            def _call_once(self, *, schema_name, user_prompt, **kwargs):
+                if schema_name == "l2_batch_segmentation":
+                    episode = {"u_start": 1, "u_end": 1, "stage": "S2", "is_sim": False,
+                               "goal_summary": "layout", "events": [
+                                   {"event_type": "decision_fork", "turn_indices": [1],
+                                    "target": "columns", "evidence_note": "layout choice"}]}
+                    data = {"sessions": [{"session_key": v.target_key, "episodes": [episode]} for v in views]}
+                else:
+                    data = scripted_checks(user_prompt)
+                return LLMCallResult(data, self.backend_name, self.model_id, 1,
+                                     usage={"input_tokens": 100, "output_tokens": 5, "cached_input_tokens": 60})
+
+        with tempfile.TemporaryDirectory() as tmp, SemanticCache(Path(tmp) / "cache.sqlite") as cache:
+            def run():
+                return evaluate_session_views(views, Batch(), cache=cache, workers=3)["score_report"]["performance"]
+            cold, warm = run(), run()
+        self.assertEqual(cold["token_usage"]["l2"]["observed_tokens"]["total_tokens"], 105)
+        self.assertEqual(cold["token_usage"]["combined"]["observed_tokens"]["total_tokens"], 420)
+        self.assertEqual(cold["token_usage"]["combined"]["attempts"], 4)
+        self.assertEqual(warm["token_usage"]["combined"]["attempts"], 0)
+        self.assertEqual(warm["l3_unit_cache_hits"], 3)
+        self.assertEqual(warm["l2_session_cache_hits"], 3)
+
+    def test_cache_subsets_and_missing_fields(self):
+        self.assertEqual(_request_tokens("codex_cli", {}), {})
+        self.assertEqual(_request_tokens("codex_cli", {"input_tokens": 100, "cached_input_tokens": 65,
+                                                       "output_tokens": 5, "reasoning_output_tokens": 3}),
+                         {"uncached_input_tokens": 35, "cache_read_tokens": 65, "output_tokens": 5,
+                          "total_tokens": 105})
+        self.assertEqual(_request_tokens("openai_http", {"prompt_tokens": 10, "completion_tokens": 1,
+                                                        "prompt_tokens_details": {"cached_tokens": 0}}),
+                         {"uncached_input_tokens": 10, "cache_read_tokens": 0,
+                          "output_tokens": 1, "total_tokens": 11})
+        for backend in ("claude_cli", "anthropic_http"):
+            raw = {"input_tokens": 20, "cache_read_input_tokens": 75,
+                   "cache_creation_input_tokens": 5, "output_tokens": 2}
+            self.assertEqual(_request_tokens(backend, raw),
+                             {"uncached_input_tokens": 20, "cache_read_tokens": 75,
+                              "cache_write_tokens": 5, "output_tokens": 2, "total_tokens": 102})
+            del raw["cache_read_input_tokens"]
+            self.assertNotIn("total_tokens", _request_tokens(backend, raw))
+
+    def test_meter_counts_failed_dispatch_and_validation_retry_once_each(self):
+        delegate = ScriptedBackend("fixture", None)
+        meter = MeteredBackend(delegate)
+        replies = [
+            LLMError("temporary interruption"),
+            LLMCallResult({}, "stub", "fixture", 1, usage={"input_tokens": 12, "output_tokens": 6}),
+            LLMCallResult({"ok": True}, "stub", "fixture", 1, usage={"total_tokens": 10}),
+        ]
+        with patch.object(delegate, "_call_once", side_effect=replies), patch("semantic.llm_client.time.sleep"):
+            meter.complete_json(system_prompt="", user_prompt="", schema={}, schema_name="fixture",
+                                validator=lambda obj: [] if obj.get("ok") else ["missing ok"])
+        self.assertEqual(meter.calls, 3)
+        self.assertEqual(meter.usage["attempts_with_usage"], 2)
+        self.assertEqual(meter.usage["observed_tokens"]["total_tokens"], 28)
+        self.assertEqual(meter.usage["observations"]["output_tokens"], 1)
+        self.assertIsNone(meter.usage["observed_tokens"]["cache_read_tokens"])
+
+    def test_codex_needs_a_committed_turn_and_can_drain_both_pipes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = Path(tmp) / "fixture"
+            script = (f"#!{sys.executable}\nimport sys,json\n"
+                      "sys.stderr.write('x'*250000+'\\nmodel: fixture-resolved\\n')\n"
+                      "sys.stdin.read()\n"
+                      "print(json.dumps({'type':'item.completed','item':{'type':'agent_message','text':'{}'}}))\n")
+            binary.write_text(script)
+            binary.chmod(0o700)
+            backend = CodexCLIBackend(binary=str(binary), timeout_seconds=5)
+            args = dict(system_prompt="", user_prompt="x"*250000, schema={}, schema_name="test", max_retries=1)
+            with patch("semantic.llm_client._detect_codex_disable_flags", return_value=()):
+                with self.assertRaisesRegex(LLMError, "without a complete reply"):
+                    backend.complete_json(**args)
+                binary.write_text(script + "print(json.dumps({'type':'turn.completed','usage':{}}))\n")
+                reply = backend.complete_json(**args)
+                self.assertEqual(reply.usage, {})
+                self.assertEqual(reply.model, "fixture-resolved:effort=low")
 
 
 class DualBackendPipelineIntegrationTests(unittest.TestCase):

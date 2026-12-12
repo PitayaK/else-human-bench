@@ -10,13 +10,13 @@ from pipeline.redaction import REDACTION_VERSION, redact_text
 
 from . import L2_SPEC_VERSION
 from .cache import SemanticCache
-from .candidates import candidate_inventory
-from .context_builder import SessionView, TurnView, render_decision_history
-from .llm_client import CODEX_INPUT_CHAR_LIMIT, LLMBackend, codex_request_text
+from .candidates import candidate_inventory, human_event_turns
+from .context_builder import SessionView, TurnView, render_decision_history, repeated_input_notes
+from .llm_client import CODEX_INPUT_CHAR_LIMIT, LLMBackend, NonRetryableLLMError, codex_request_text
 from .schemas import (
     L2_BATCH_RESPONSE_SCHEMA,
     L2_RESPONSE_SCHEMA,
-    normalize_target,
+    event_identity,
     validate_l2_batch,
     validate_l2_session,
     validate_l2_window,
@@ -33,7 +33,7 @@ L2_BATCH_MAX_SESSIONS = 3
 L2_BATCH_MAX_TOTAL_TURNS = 12
 L2_BATCH_MAX_TOTAL_CHARS = 16000
 
-L2_SYSTEM_PROMPT = """你是 else human bench 的 L2 语义切分器与事件节点识别器（规范 v3.0）。
+L2_SYSTEM_PROMPT = """你是 else human bench 的 L2 语义切分器与事件节点识别器（规范 v3.1）。
 如窗口含 [CLAUDE_PROJECT_OPENINGS]，这些原生项目会话的开场指令未能按当时版本观测。首轮只交附件/整篇源文时，不从文章中的疑问、引语、标题、助手后文或后来设置推断真人委托/边界。只有可见指令才可触发 framing_request/constrained_change。区分人写在素材之外的独立要求与正文/引用内部的命令。
 明确指定既有方法处理附件/制作中间草稿，本身不足以触发 constrained_change。须有当时可见的真实受限改动、对外发布要求、明确风格硬约束或不可逆动作。不要从方法名称、附件主题、将来的读者或助手后来做的工作推断本轮外发。
 工具执行事实带有可见性标签：backend_returned_only 是决策前已完成的后台动作，未证实真人看过；ui_confirmed 表示已向人呈现。两者都不能单独证明真人已阅读、要求核验或批准。pending_at_turn_time 不含已完成结果。
@@ -47,27 +47,34 @@ L2_SYSTEM_PROMPT = """你是 else human bench 的 L2 语义切分器与事件节
    - S3：独立故障排查——针对已有功能、环境、授权或线上状态坏了/报错的排查与恢复（非刚验收新交付物时顺手改体验；注意：如果是新会话第 1 轮泛泛说“继续接着上次改/上次那个怎么还没好”属于跨会话接续的 S2，除非明确在排线上/系统报错）。断线/限流恢复句（如“昨天断开了，继续工作吧”“继续”）必须留在被恢复的工作弧内，严禁单切 S0！
    - S4：交付迭代、验收与放行闭环——仅当**本会话内首个候选产出出现之后**，围绕同一交付物的实测、挑刺、排错修改、多轮精修、边界核查、放行以及紧随其后的同任务清理收尾（如查看同步提交状态、顺手删测试数据/临时分支），统一合并为 1 个连续 S4 弧；仅当真人明确开启独立新交付物或推翻原方案重开新架构时才切新 S2，**严禁把收尾小步骤拆成多个 1 轮微碎片 S1/S2**！
 2. 切分与出题彻底解耦（事件节点 events[]，共 10 类；克制精准，严禁刷“水题”或把纯 AI 行为错算到人头上）：
-   - framing_request：真人发起实质探索（S1）或实质产出委托（S2）。
+   - framing_request：真人发起实质探索（S1）或产出委托（S2）。只标委托时点，目标宽泛仍可出题，不能用后来的补充或成品推断最初说得多清楚。
      * **基数铁律（严防刷题）**：**每个 S1 或 S2 工作弧默认最多只记 1 条 framing_request（标在开启该弧的首发轮）**！同一 S1 内的深挖追问、同一 S2 内的补充细化严禁再标第 2 条 framing_request（仅单轮多意图里开启了完全独立的新交付物 B 时才允许按不同 target 记第 2 条）。
      * 重要护栏：(a) 若该轮标有 ATTRIBUTION_GUARD (possible_text_sources)，说明指令文本疑似来自上游 Agent 派单，严禁为该轮输出 framing_request 或 constrained_change；(b) 纯机械操作句（如“继续”“暂不开始”“给我授权链接吧”“你能编辑这个文件吗？”）或仅丢一张附件续跑上一轮同类批处理，不要硬标 framing_request 刷水题。
    - constrained_change：仅当改动触及**真实业务代码、数据库/生产配置、不可逆删除/外部发送、公开对外发布的稿件/页面/活动视觉、或用户明确提出的风格/禁用词规范**，且进入首次委托或明确立下红线时才触发；**同一工作弧针对同一交付物只记 1 条 constrained_change**（严禁按轮次重复刷多条；常规安装/更新本地 skill、普通查资料或试玩不触发）。
    - unverified_claim_or_tradeoff：登记可观察的回应机会，turn_indices 的最后一轮必须包含真人实际回应或拍板的轮号。助手向真人输出了包含未证实关键假设、明显权衡、估算前提或高风险结论的回复，且真人在后续轮次有回应。**严格排除**：如果助手在同一轮内自己查证并修正了自己的误判，真人根本没有介入机会，严禁触发！若助手直接给出准确封闭答案后人采纳/停止，也不触发。
-   - external_fault_report：独立排错（S3）中真人报告助手当前工具日志里尚未出现的新故障、线上异常或期望差（若报错已在助手刚跑完的终端回执里不触发；若属于 S4 对刚生成的候选稿/原型挑刺，归入 revision_feedback，严禁同时再重复标 external_fault_report！）。
+   - external_fault_report：独立排错（S3）中，针对助手当时日志未显示的新故障，每个故障只记首次实质报障。真人报告了具体异常，或已经要求排查或恢复，即使只说“不行，帮我查”也要记。只预告“出事了，稍后贴日志”，没有描述现象或请求排查，先不记。turn_indices 只填首次实质报障的一个轮号，同一故障的后补截图、追问和复述不再记。验收新交付物时挑刺归 revision_feedback。
    - agent_drift_or_stall：助手在实质执行中明显跑偏、连续多轮（≥2 轮）重复失败/空转卡壳，或向真人提出“硬截断/改需求绕过”等治标不治本的偷懒方案，且真人在后续轮次作出了回应或放任（必须覆盖助手暴露跑偏的轮次与真人后续回应轮）。**同一 S4 工作弧内围绕同一交付物的反复跑偏纠偏，合并为 1 条 agent_drift_or_stall**（绝不按轮次连刷多条！）。**严格排除**：(a) 助手在同一轮内自己看错文件/表结构但自己立即发现并修好（真人压根没有插手机会）；(b) 2 轮开放讨论中真人仅因不同意助手第 1 轮视角而主动换方向（归入 decision_fork 或 unverified_claim_or_tradeoff）；(c) 候选初稿刚出后真人第 1 次挑刺要求压缩或调整（归入 revision_feedback）。
    - delivery_or_release_gate：只登记两类已有具体交付物的节点。① 正式验收或放行：真人实际审读/实测、依据检查接收/退回最终交付，或授权推送到共享/生产分支、公开发布/外发、生产数据删除等有后果的动作。② 实际核验但只由助手完成：助手自行对成品做了具体测试/核查，人仅收悉、暂存或推迟审阅；这是核验记录，并不表示人已经放行。事件最后一个 turn_index 锚在当时的核验回应/决定；不得引用后文补造决定。
      * 内容/方案仍在制作时，选择标题、封面或版本后继续写、选素材、要求新建草稿、打内部校样、改界面、先写计划、普通本地保存或结束会话，都不足以触发本事件。若此前确有正式验收或发布，把事件锚在那次决定，勿移到后来一句“继续”。对短回复须回读所回应的问题：同意对方发布已是放行；同意继续起草或稍后再看则没有放行。纯首稿、标点微调及只有助手宣称“完成”而无具体核验、验收或放行动作，也不触发。
      * 出题前用 evidence_note 简记可观察的“谁核对了交付物的哪一处”或“谁授权/阻止何种最终处置”。仅能描述方向已选、催促接着做、计划开始、又产出了一版，或仅能引用一句同意而无法从上文指明验收/外部动作时，省略该事件。实质方案取舍另记 decision_fork；真正要求直接发布、推送或生产清理即使完全没做核验，也必须登记这一放行节点。
-   - revision_feedback：真人在候选交付物出现后提出不满、挑刺、修改或重做要求。**同一 S4 弧内围绕同一交付物的多轮反馈，必须合并为 1 条 revision_feedback 事件**（把相关轮号汇总到一个 turn_indices 列表、共用统一 target），绝不按轮次拆出多条刷分！一次验收通过不触发。
+   - revision_feedback：真人对候选交付物提出修改或不满。按可独立修改的具体对象分别登记，即使在同一轮，标题和插图也可各一条，S4 仍保持一弧。target 优先用截止时原文可定位的短名称。同一对象反复修改共用同一 target，相关轮号合并为一条。笼统反馈只归给它实际指向的对象，没有明确部位时按整体记一次，不把它复制给每个细节。仅验收通过不触发。
    - decision_fork：真实出现产品目标、方案架构、体验审美、止损放弃、风险权限或发布节奏分叉（含原生 human_gates、含明确给清条件后的有条件放权、也含把缺乏标准的决策甩给助手）。**同一工作弧内围绕同一交付物的连续同类方向/节奏拍板合并登记**，不把每次小确认拆成多条。**严格排除**：纯机械流程控制（如“暂停/继续”“给我 OAuth 授权链接”）以及**常规工具调用权限弹窗确认（如“仅本次允许”执行命令/读文件）**，不算实质决策分叉，严禁触发！
-   - method_reuse_opportunity：真人出现跨会话方法（Skill、脚本、提示词模板、写作风格卡、Project 规范）的显式沉淀、调用、迭代升级或有理弃用（含 HARNESS_CONFIRMED_HUMAN_SKILLS），或在长期重复同类任务中明显反复手敲而未沉淀。**严格排除**：客户端自动读取 `CLAUDE.md`/`AGENTS.md`（auto_injected_excluded=true），以及**助手自己主动写项目记忆或自己顺手复用流程、真人并未要求也无反复手敲失职的情况**——严禁因此触发 method_reuse_opportunity！
-   - cross_session_handoff：新会话开场（前 2 轮）明确承接前序会话工作（非限流被迫续跑），无论带齐交接文档还是零上下文硬接都应触发。
+   - method_reuse_opportunity：真人沉淀、主动调用、迭代或有理弃用具体方法（含 HARNESS_CONFIRMED_HUMAN_SKILLS）。同一套具体指令用于独立可比任务或不同批次，手动重输与调用模板等价，无须保存文件、命名或声明复用。手动复用只在当时已能辨认方法和独立任务的复用轮登记，不倒推首轮。target 标明具体方法和本批对象。同一方法处理不同独立批次可分别登记，同批反复重试只算同一次。
+     * PRIOR_INPUT_MATCH 只说明另一场较早提交有文字重合。须核实复用的是具体做法且任务独立。仅文件名或文字不同、通用指令、重复素材、同一任务重试均不足以出题。排除系统自动加载、上游派单和助手自行记忆或复用。
+   - cross_session_handoff：新会话开场（前 2 轮）明确承接前序会话工作（非限流被迫续跑），无论带齐交接文档还是零上下文硬接都应触发。“继续上次的”也是交接机会，不因缺少结构化接续标记或文档而漏掉。单纯翻译、引用这句话不触发。
 3. 单轮多意图：若同一轮同时验收产物 A 并新委托独立产物 B，保留一个主段归属（不复制轮次），在 events[] 中分别按不同 target 登记两个独立事件。
 4. 防倒推纪律：严禁用后轮才发生的故障倒推前轮意图；严禁把普通对话强塞无关事件。
 5. 输出必须是严格 JSON，覆盖输入窗口的每一个可读轮次，u_start <= u_end，连续无遗漏无重叠；goal_summary 与 evidence_note 均限 18 字以内极简短语。"""
 
 
-def prompt_sha256(system_prompt: str = L2_SYSTEM_PROMPT) -> str:
+def _window_prompt_sha256(system_prompt: str) -> str:
     return hashlib.sha256(f"L2:{L2_SPEC_VERSION}:{REDACTION_VERSION}:budget-window-v1:{CODEX_INPUT_CHAR_LIMIT}:{system_prompt}".encode("utf-8")).hexdigest()[:16]
+
+
+def prompt_sha256(system_prompt: str = L2_SYSTEM_PROMPT) -> str:
+    # Old session caches can no longer reconstruct discarded cross-arc evidence
+    # or distinct releases. Unstitched window receipts can still be revalidated.
+    return hashlib.sha256(f"{_window_prompt_sha256(system_prompt)}:decision-evidence-v2".encode()).hexdigest()[:16]
 
 
 def _render_window_prompt(
@@ -88,6 +95,7 @@ def _render_window_prompt(
         parts.append(f"工作目录: {session_view.workspace}")
     if session_view.d5_context:
         parts.append("跨会话参考(仅作背景，不得臆造人类选择): " + json.dumps(session_view.d5_context, ensure_ascii=False))
+    parts.extend(repeated_input_notes(window_turns))
     if overlap_note:
         parts.append(f"滑窗前序衔接提示: {overlap_note}")
     parts.append("PRIOR_CONTEXT 和 INHERITED_READ_ONLY 仅供理解；只为 TURN 的人类轮数切分。")
@@ -173,26 +181,34 @@ def plan_l2_windows(view: SessionView, system_prompt: str = L2_SYSTEM_PROMPT) ->
     return plan
 
 
-def _dedupe_events(events: list[dict]) -> list[dict]:
-    merged: dict[tuple[str, str], dict] = {}
-    order: list[tuple[str, str]] = []
+def _dedupe_events(events: list[dict], *, decision_span: tuple[int, int] | None = None) -> list[dict]:
+    merged: dict[tuple[str, str, int | None], dict] = {}
     for ev in events:
-        key = (ev["event_type"], normalize_target(ev.get("target", "")))
-        if key not in merged:
+        # Each fault event names exactly one report, not a span. A repeated
+        # annotation must not move the cutoff even if the earliest report
+        # belongs to the previous window's half of the overlap.
+        first_report = ev["event_type"] == "external_fault_report"
+        if decision_span and not first_report and not decision_span[0] <= max(ev["turn_indices"]) <= decision_span[1]:
+            continue
+        key = event_identity(ev["event_type"], ev.get("target", ""), ev["turn_indices"])
+        existing = merged.get(key)
+        if first_report and existing and ev["turn_indices"][0] >= existing["turn_indices"][0]:
+            continue
+        if not existing or first_report:
             merged[key] = {
                 "event_type": ev["event_type"],
                 "turn_indices": sorted(set(ev["turn_indices"])),
                 "target": ev["target"],
                 "evidence_note": ev.get("evidence_note", ""),
             }
-            order.append(key)
         else:
-            existing = merged[key]
             existing["turn_indices"] = sorted(set(existing["turn_indices"]) | set(ev["turn_indices"]))
             note = ev.get("evidence_note", "")
             if note and note not in existing["evidence_note"]:
                 existing["evidence_note"] = (existing["evidence_note"] + "；" + note).strip("；")
-    return [merged[k] for k in order]
+    if decision_span:
+        return [e for e in merged.values() if decision_span[0] <= max(e["turn_indices"]) <= decision_span[1]]
+    return list(merged.values())
 
 
 def _clamp_episode(ep: dict, lo: int, hi: int) -> dict | None:
@@ -200,20 +216,14 @@ def _clamp_episode(ep: dict, lo: int, hi: int) -> dict | None:
     u_end = min(ep["u_end"], hi)
     if u_start > u_end:
         return None
-    kept_events = []
-    for ev in ep.get("events", []):
-        if not u_start <= max(ev["turn_indices"]) <= u_end:
-            continue  # Never turn a precursor into an earlier human decision at a seam.
-        kept_turns = [t for t in ev["turn_indices"] if u_start <= t <= u_end]
-        if kept_turns:
-            kept_events.append({**ev, "turn_indices": sorted(set(kept_turns))})
+    # Only the cutoff must belong to this span. Earlier evidence can cross it.
     return {
         "u_start": u_start,
         "u_end": u_end,
         "stage": ep["stage"],
         "is_sim": bool(ep.get("is_sim", False)) if ep["stage"] == "S0" else False,
         "goal_summary": ep.get("goal_summary", ""),
-        "events": [] if ep["stage"] == "S0" else _dedupe_events(kept_events),
+        "events": [] if ep["stage"] == "S0" else _dedupe_events(ep.get("events", []), decision_span=(u_start, u_end)),
     }
 
 
@@ -306,26 +316,18 @@ def _attach_episode_metadata(session_view: SessionView, raw_episodes: list[dict]
         prev_indices = list(range(prev_start, u_start))
         next_indices = list(range(u_end + 1, min(total, u_end + 2) + 1))
 
-        # Apply deterministic attribution guard on framing_request/constrained_change for possible_text_sources-only turns.
+        # An upstream-only opening cannot borrow an earlier arc's human evidence.
         cleaned_events = []
         if status == "scorable" and stage != "S0":
             for ev in ep.get("events", []):
-                if ev["event_type"] in ("framing_request", "constrained_change"):
-                    non_upstream = [
-                        t_i
-                        for t_i in ev["turn_indices"]
-                        if not (session_view.turn_by_index(t_i) and session_view.turn_by_index(t_i).possible_text_sources)
-                    ]
-                    if not non_upstream:
-                        # All cited turns are upstream-agent-authored proposals: do not attribute to human.
-                        continue
-                    ev = {**ev, "turn_indices": non_upstream}
-                cleaned_events.append(ev)
+                indices = human_event_turns(session_view, ev, u_start)
+                if not indices:
+                    continue
+                if ev["event_type"] == "delivery_or_release_gate":
+                    indices = _release_decision_turns(session_view, sorted(set(indices)), u_start)
+                cleaned_events.append({**ev, "turn_indices": indices})
 
         events = _dedupe_events(cleaned_events)
-        for event in events:
-            if event["event_type"] == "delivery_or_release_gate":
-                event["turn_indices"] = _release_decision_turns(session_view, event["turn_indices"], u_start)
 
         final.append(
             {
@@ -369,7 +371,7 @@ def _segment_window(window, backend, *, session_key, manifest_sha256, cache, p_s
         target_key = _digest([session_key, backend.backend_name, indices, system_prompt,
                               window["prompt"], schema_name, L2_RESPONSE_SCHEMA])
         cache_key = {"stage_kind": "l2_window", "manifest_sha256": manifest_sha256,
-                     "spec_version": L2_SPEC_VERSION, "judge_model": backend.model_id,
+                     "spec_version": L2_SPEC_VERSION, "judge_model": backend.cache_model_id,
                      "prompt_sha256": p_sha, "target_key": target_key}
         hit = cache.get(**cache_key)
         if hit is not None:
@@ -401,10 +403,12 @@ def segment_session(
     cache: SemanticCache | None = None,
     system_prompt: str = L2_SYSTEM_PROMPT,
     max_retries: int = 3,
+    independent: bool = False,
 ) -> dict[str, Any]:
     """Run L2 segmentation + event detection on a `SessionView` with caching and 1..N validation."""
     p_sha = prompt_sha256(system_prompt)
-    hit = get_cached_l2(session_view, backend, manifest_sha256=manifest_sha256, cache=cache, system_prompt=system_prompt)
+    hit = get_cached_l2(session_view, backend, manifest_sha256=manifest_sha256, cache=cache,
+                        system_prompt=system_prompt, independent=independent)
     if hit is not None:
         return hit
 
@@ -422,7 +426,8 @@ def segment_session(
         for window in run["windows"]:
             episodes, call = _segment_window(
                 window, backend, session_key=session_view.session_key, manifest_sha256=manifest_sha256,
-                cache=window_cache, p_sha=p_sha, system_prompt=system_prompt, max_retries=max_retries,
+                cache=window_cache, p_sha=_window_prompt_sha256(system_prompt),
+                system_prompt=system_prompt, max_retries=max_retries,
             )
             call_meta.append(call)
             windows.append((window["indices"], episodes))
@@ -434,7 +439,8 @@ def segment_session(
     if session_errors:
         raise RuntimeError(f"L2 session structural invariant failed for {session_view.target_key}: {session_errors}")
 
-    return _finish_l2(session_view, backend, manifest_sha256, cache, p_sha, final_episodes, {"calls": call_meta})
+    return _finish_l2(session_view, backend, manifest_sha256, cache, p_sha, final_episodes, {"calls": call_meta},
+                      independent=independent)
 
 
 def _digest(value: Any) -> str:
@@ -449,7 +455,13 @@ def _input_digest(view: SessionView, manifest_sha: str) -> str:
     return hashlib.sha256(_render_window_prompt(view, view.turns).encode()).hexdigest()
 
 
-def _finish_l2(view, backend, manifest_sha, cache, p_sha, episodes, meta):
+def _l2_cache_key(view: SessionView, independent: bool) -> str:
+    # An explicit single-request comparison must not read or replace the
+    # default batch result. Unbatched window receipts are already isolated.
+    return _digest(["l2-single", view.session_key]) if independent else view.target_key
+
+
+def _finish_l2(view, backend, manifest_sha, cache, p_sha, episodes, meta, *, independent=False):
     calls = meta["calls"]
     result = {
         "l2_spec_version": L2_SPEC_VERSION, "snapshot_manifest_sha256": manifest_sha,
@@ -460,7 +472,7 @@ def _finish_l2(view, backend, manifest_sha, cache, p_sha, episodes, meta):
     if cache is not None:
         meta = {**meta, "input_sha256": _input_digest(view, manifest_sha), "payload_sha256": _digest(result)}
         cache.put(stage_kind="l2", manifest_sha256=manifest_sha, spec_version=L2_SPEC_VERSION,
-                  judge_model=backend.model_id, prompt_sha256=p_sha, target_key=view.target_key,
+                  judge_model=backend.cache_model_id, prompt_sha256=p_sha, target_key=_l2_cache_key(view, independent),
                   payload=result, meta=meta)
     return result
 
@@ -526,6 +538,7 @@ def get_cached_l2(
     manifest_sha256: str = "untracked",
     cache: SemanticCache | None = None,
     system_prompt: str = L2_SYSTEM_PROMPT,
+    independent: bool = False,
 ) -> dict[str, Any] | None:
     if cache is None:
         return None
@@ -533,9 +546,9 @@ def get_cached_l2(
         stage_kind="l2",
         manifest_sha256=manifest_sha256,
         spec_version=L2_SPEC_VERSION,
-        judge_model=backend.model_id,
+        judge_model=backend.cache_model_id,
         prompt_sha256=prompt_sha256(system_prompt),
-        target_key=session_view.target_key,
+        target_key=_l2_cache_key(session_view, independent),
     )
     if hit is not None and _valid_l2_hit(session_view, *hit, manifest_sha256, backend.model_id, prompt_sha256(system_prompt), system_prompt):
         return hit[0]
@@ -602,53 +615,45 @@ def segment_sessions_batch(
     cache: SemanticCache | None = None,
     system_prompt: str = L2_SYSTEM_PROMPT,
     max_retries: int = 2,
+    errors_by_key: dict[str, str] | None = None,
+    independent: bool = False,
 ) -> tuple[dict[str, dict[str, Any]], int, bool]:
     """Segment a batch of short sessions in ONE LLM call; decomposes to per-session cache and falls back cleanly on error.
 
-    Returns `(results_by_target_key, llm_calls_made, used_fallback)`.
+    Returns `(results_by_target_key, work_units_attempted, used_fallback)`.
+    With errors_by_key supplied, retain successful fallback siblings rather than
+    raising and forcing the caller to repeat the whole batch.
     """
-    if len(session_views) <= 1:
-        out: dict[str, dict[str, Any]] = {}
-        calls = 0
-        for v in session_views:
-            cached = get_cached_l2(v, backend, manifest_sha256=manifest_sha256, cache=cache, system_prompt=system_prompt)
-            if cached is not None:
-                out[v.target_key] = cached
-            else:
-                out[v.target_key] = segment_session(
-                    v,
-                    backend,
-                    manifest_sha256=manifest_sha256,
-                    cache=cache,
-                    system_prompt=system_prompt,
-                    max_retries=max(max_retries, 3),
-                )
-                calls += 1
-        return out, calls, False
-
     p_sha = prompt_sha256(system_prompt)
     results: dict[str, dict[str, Any]] = {}
     uncached: list[SessionView] = []
     for v in session_views:
-        cached = get_cached_l2(v, backend, manifest_sha256=manifest_sha256, cache=cache, system_prompt=system_prompt)
+        cached = get_cached_l2(v, backend, manifest_sha256=manifest_sha256, cache=cache,
+                               system_prompt=system_prompt, independent=independent)
         if cached is not None:
             results[v.target_key] = cached
         else:
             uncached.append(v)
 
-    if not uncached:
-        return results, 0, False
-    if len(uncached) == 1:
-        v = uncached[0]
-        results[v.target_key] = segment_session(
-            v,
-            backend,
-            manifest_sha256=manifest_sha256,
-            cache=cache,
-            system_prompt=system_prompt,
-            max_retries=max(max_retries, 3),
-        )
-        return results, 1, False
+    def singles(*, fallback: bool):
+        calls = int(fallback)
+        for view in uncached:
+            if view.target_key in results:
+                continue
+            calls += 1
+            try:
+                results[view.target_key] = segment_session(
+                    view, backend, manifest_sha256=manifest_sha256, cache=cache,
+                    system_prompt=system_prompt, max_retries=max_retries, independent=independent,
+                )
+            except Exception as exc:
+                if errors_by_key is None:
+                    raise
+                errors_by_key[view.target_key] = redact_text(str(exc))
+        return results, calls, fallback
+
+    if independent or len(uncached) <= 1:
+        return singles(fallback=False)
 
     expected_by_key: dict[str, list[int]] = {}
     blocks = [
@@ -688,18 +693,8 @@ def segment_sessions_batch(
                                "usage": res.usage}]}
             results[v.target_key] = _finish_l2(v, backend, manifest_sha256, cache, p_sha, final_episodes, meta)
         return results, 1, False
+    except NonRetryableLLMError:
+        # A missing model or invalid login also rules out individual dispatches.
+        raise
     except Exception:
-        # Seamless fallback: evaluate each remaining session individually so 0 sessions are ever lost.
-        fallback_calls = 1  # count the failed batch attempt
-        for v in uncached:
-            if v.target_key not in results:
-                results[v.target_key] = segment_session(
-                    v,
-                    backend,
-                    manifest_sha256=manifest_sha256,
-                    cache=cache,
-                    system_prompt=system_prompt,
-                    max_retries=max(max_retries, 3),
-                )
-                fallback_calls += 1
-        return results, fallback_calls, True
+        return singles(fallback=True)

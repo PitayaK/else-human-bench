@@ -4,7 +4,6 @@ from __future__ import annotations
 import json
 import os
 import tempfile
-import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
@@ -14,11 +13,12 @@ from pipeline.redaction import redact_data, redact_text
 
 from . import L3_RUBRIC_VERSION
 from .cache import SemanticCache
-from .concurrency import AdaptiveConcurrencyGate, is_rate_limit_error
+from .concurrency import AdaptiveConcurrencyGate
 from .context_builder import SnapshotEvidence, SessionView, build_session_view, index_session_turns, load_snapshot_sessions
-from .l2_segmenter import get_cached_l2, pack_l2_work_units, segment_session, segment_sessions_batch
+from .repeated_inputs import d5_cue_keys, index_repeated_inputs
+from .l2_segmenter import get_cached_l2, pack_l2_work_units, segment_sessions_batch
 from .l3_judge import decision_point_id, judge_decision_point, judge_episode
-from .llm_client import LLMBackend
+from .llm_client import LLMBackend, MeteredBackend, summarize_usage
 from .sampler import (
     DEFAULT_MAX_DECISIONS,
     DEFAULT_MAX_EPISODES,
@@ -63,33 +63,6 @@ def select_stratified_sessions(
     return plan_semantic_sample(sessions, max_sessions=target_n, salt=str(seed)).selected_sessions
 
 
-class _MeteredBackend(LLMBackend):
-    """Count physical attempts, including retries and unsuccessful requests, at dispatch."""
-    def __init__(self, delegate, gate):
-        self.delegate = delegate
-        self.gate = gate
-        self.calls = 0
-        self.lock = threading.Lock()
-        self.backend_name = delegate.backend_name
-
-    @property
-    def model_id(self):
-        return self.delegate.model_id
-
-    def _call_once(self, **kwargs):
-        self.gate.acquire()
-        limited = False
-        try:
-            with self.lock:
-                self.calls += 1
-            return self.delegate._call_once(**kwargs)
-        except Exception as exc:
-            limited = is_rate_limit_error(exc)
-            raise
-        finally:
-            self.gate.release(rate_limited=limited)
-
-
 def evaluate_session_views(
     session_views: list[SessionView],
     backend: LLMBackend | None = None,
@@ -122,8 +95,8 @@ def evaluate_session_views(
         raise ValueError("max_decisions must be positive")
     start = time.monotonic()
     gate = AdaptiveConcurrencyGate(max(1, workers))
-    l2 = _MeteredBackend(l2_backend or backend, gate)
-    l3 = _MeteredBackend(l3_backend or backend, gate)
+    l2 = MeteredBackend(l2_backend or backend, gate)
+    l3 = MeteredBackend(l3_backend or backend, gate)
     meta = dict(sampling_meta or {})
     meta.setdefault("sampling_design_version", SAMPLING_DESIGN_VERSION)
     meta.setdefault("sampled_sessions", len(session_views))
@@ -132,7 +105,7 @@ def evaluate_session_views(
     pending = []
     failures = []
     for view in session_views:
-        hit = get_cached_l2(view, l2, manifest_sha256=manifest_sha256, cache=cache)
+        hit = get_cached_l2(view, l2, manifest_sha256=manifest_sha256, cache=cache, independent=not batch_mode)
         if hit is None:
             pending.append(view)
         else:
@@ -141,9 +114,14 @@ def evaluate_session_views(
     options = dict(manifest_sha256=manifest_sha256, cache=cache, max_retries=max_retries)
     batch_fallbacks = 0
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
-        jobs = {pool.submit(segment_sessions_batch, unit, l2, **options): unit for unit in units}
+        jobs = {}
+        for unit in units:
+            errors = {} if continue_on_error else None
+            job = pool.submit(segment_sessions_batch, unit, l2, errors_by_key=errors,
+                              independent=not batch_mode, **options)
+            jobs[job] = (unit, errors)
         for job in as_completed(jobs):
-            unit = jobs[job]
+            unit, errors = jobs[job]
             try:
                 records, _, fallback = job.result()
                 completed.update(records)
@@ -151,16 +129,12 @@ def evaluate_session_views(
             except Exception as exc:
                 if not continue_on_error:
                     raise
-                # A batch can fail for just one session; preserve successful siblings.
+                errors = {view.target_key: redact_text(str(exc)) for view in unit}
+            if errors:
                 for view in unit:
-                    error = exc
-                    if len(unit) > 1:
-                        try:
-                            completed[view.target_key] = segment_session(view, l2, **options)
-                            continue
-                        except Exception as single_error:
-                            error = single_error
-                    failures.append({"stage": "l2", "session_key": view.session_key, "error": redact_text(str(error))})
+                    if view.target_key in errors:
+                        failures.append({"stage": "l2", "session_key": view.session_key,
+                                         "error": errors[view.target_key]})
             if progress_cb:
                 progress_cb(len(completed) + len(failures), len(session_views), "[L2]")
 
@@ -239,7 +213,13 @@ def evaluate_session_views(
     report["failed_sessions"] = failures
     report["failed_episodes"] = failed_episodes
     report["execution_status"] = "partial" if (failures or failed_episodes or report["coverage"]["input_limit_turns"]) else "completed"
+    canary_usage = (routing_meta or {}).get("canary_usage") or None
+    usage = {"l2": l2.usage, "l3": l3.usage, "canary": canary_usage}
+    usage["combined"] = summarize_usage([row for row in usage.values() if row is not None])
     report["performance"] = {
+        "token_usage": usage,
+        "l2_session_cache_hits": len(session_views) - len(pending),
+        "l3_unit_cache_hits": sum(row.get("llm_calls") == 0 for row in judged.values()),
         "batch_mode": batch_mode, "l2_work_units": len(pending), "l2_llm_calls": l2.calls,
         "l2_batch_fallbacks": batch_fallbacks, "l3_work_units": len(selected), "l3_llm_calls": l3.calls,
         "l3_batch_fallbacks": 0, "concurrency": gate.stats(), "wall_seconds": round(time.monotonic()-start, 2),
@@ -313,11 +293,13 @@ def evaluate_snapshot(
         eff_salt = str(sample_seed)
         eff_full = False
 
+    repeated_inputs = index_repeated_inputs(all_sessions)
     plan = plan_semantic_sample(
         filtered,
         max_sessions=eff_max,
         salt=eff_salt,
         force_full=eff_full,
+        d5_cues=d5_cue_keys(all_sessions, raw_telemetry, repeated_inputs),
     )
     selected = plan.selected_sessions
     session_weights = plan.session_weights
@@ -338,7 +320,7 @@ def evaluate_snapshot(
         build_session_view(
             all_sessions,
             s,
-            owners_by_event=owners, evidence=evidence,
+            owners_by_event=owners, evidence=evidence, repeated_inputs=repeated_inputs,
             d5_context=_extract_d5_session_context(raw_telemetry, s["client"], s["session_id"]),
         )
         for s in selected

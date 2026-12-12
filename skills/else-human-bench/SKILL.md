@@ -3,7 +3,7 @@ name: else-human-bench
 description: Evaluate real human–AI collaboration from local Agent histories with the logged-in host subscription. Before evaluation, ask the user to choose local results only or automatic sharing of anonymous aggregate statistics for research and an official poster.
 ---
 
-# else human bench · 个人五维体检 v3.0
+# else human bench · 个人五维体检（计分 v4.1）
 
 面向 Codex App、Claude Code、Cursor、Antigravity 等宿主。使用 Python 3.10+，从含有 `else-human-bench` 和 `scripts/subagent_bridge.py` 的仓库根目录执行以下命令。设定本地快照目录 `SNAP_DIR`、评估目录 `EVAL_DIR`，以及解释器 `PY`。为脱敏快照、工作分片和报告选择客户端数据目录之外的本地路径。在 Codex 工作树等位于宿主数据目录内的检出中，也从仓库根运行命令，输出写到另设的目录。
 
@@ -50,7 +50,7 @@ description: Evaluate real human–AI collaboration from local Agent histories w
 
 L1 和 M1–M5 对整个观测窗口全量处理。就绪状态为 `empty_or_web_only` 时，按 `stop_friendly_notice` 展示覆盖说明并结束。样本少或采集残缺时保留相应状态。
 
-L2 默认最多切分 140 场可读会话。超出时先按各月可读会话数分配名额，再在月内按四档真人轮数（1–2、3–6、7–20、21+ 轮）以 **1、2、3.363585661、5.656854249** 加权分配。L3 默认按五维和 12 个题型抽评最多 555 个决策点，抽中一轮就判该轮的全部候选。使用 `--max-decisions` 调整点数，显式使用 `--max-episodes` 时按工作弧抽评。程序用两阶段纳入概率的倒数还原得分权重。有效题数始终计实际判定。用户要求全评时，在首次导出或 CLI 评测命令加 `--full`，取消两层限额。
+L2 默认最多切分 140 场可读会话。超出时先按各月可读会话数分配名额，再在月内按四档真人轮数（1–2、3–6、7–20、21+ 轮）以 **1、2、3.363585661、5.656854249** 加权分配。同一层内等概率抽取。复用或交接的线索只供核实，不改变入样概率。L3 默认最多抽评 555 个决策点，维内尽量均分题型名额，层内按会话分散选点。抽中一轮就判该轮的全部候选。使用 `--max-decisions` 调整点数，显式使用 `--max-episodes` 时按工作弧抽评。程序用两阶段纳入概率的倒数还原得分权重。有效题数始终计实际判定。用户要求全评时，在首次导出或 CLI 评测命令加 `--full`，取消两层限额。
 
 ## 首选轨 · 本地订阅 CLI
 
@@ -105,7 +105,7 @@ L2 默认最多切分 140 场可读会话。超出时先按各月可读会话数
 
 ## 交付结果与匿名撤回
 
-展示五维画像、每维实际有效题数和有效样本量、采集及执行覆盖、裁判及校准状态，并提供本地 Markdown 与 HTML。单维有效样本量满 8 才显示独立得分，低于 8 显示「样本不足」与进度。综合分在质量门禁通过且有有效观测时按覆盖进度折算。五维独立出分且有效题数满 50 时标为毕业。D2-C1 与 D3-C2 分别描述已发生的回应或质疑、修改反馈的质量。
+展示五维画像、每维实际有效题数和有效样本量、采集及执行覆盖、裁判及校准状态，并提供本地 Markdown 与 HTML。计分 4.1 的单维有效样本量满 5 时足额计入综合分，满 8 时才显示单维得分。5 至不足 8 时展示进度，并在有综合分时说明已足额计入。历史版本按报告的原计分规则解释。通过质量门禁且有有效观测时，每维按覆盖进度折算，五维贡献之和固定除以 5。未观察到有效题的维度贡献为 0，单维得分仍显示样本不足。来源缺口不改变总分分母。探针用于排查明显异常，通过不代表跨模型可比。五维独立出分且有效题数满 50 时标为毕业。D2-C1 与 D3-C2 分别描述已发生的回应或质疑、修改反馈的质量。
 
 若已经记录 `share_and_poster` 且接收端已配置，自动执行下列命令。若授权命令显式指定接收地址，上传时也使用同一 `--endpoint`。宿主已知当前对话语言时，随命令传入 `--interaction-language`（如 `zh-CN`），否则由程序根据本机语言选择。程序确认授权、审计匿名包、复算分数并绑定文件字节和私有回执后发送。
 

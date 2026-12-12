@@ -4,7 +4,7 @@ from parsers._material_objects import attach_material_objects
 from .run_identity import run_boundary
 
 SCHEMA_VERSION = 2
-L1_REVISION = 4
+L1_REVISION = 5
 CODEX_SOURCE_LABELS = {
     "rollout": "直接读取原始日志",
     "sqlite_history": "从 SQLite 历史投影读取",

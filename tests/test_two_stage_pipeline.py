@@ -18,6 +18,7 @@ from semantic.cache import SemanticCache
 from semantic.context_builder import build_session_view
 from semantic.l2_segmenter import segment_session
 from semantic.llm_client import LLMBackend, LLMCallResult
+from semantic.subagent_bridge import export_l2_shards, import_l2_and_export_l3
 from tests.semantic_fixtures import scripted_checks
 
 
@@ -131,7 +132,7 @@ class TwoStageCLIContract(unittest.TestCase):
         self.assertEqual(small["performance"]["l2_work_units"], 2)
         self.assertEqual(len(few), 1)
         self.assertFalse(small["sampling"]["filtered_run"])
-        self.assertEqual(small["sampling"]["sampling_design_version"], 4)
+        self.assertEqual(small["sampling"]["sampling_design_version"], 5)
         _, full, all_arcs = self.evaluate("full", 4, "--max-sessions", "2", "--max-episodes", "1", "--full")
         self.assertEqual(full["performance"]["l2_work_units"], 4)
         self.assertEqual(len(all_arcs), 48)
@@ -142,6 +143,26 @@ class TwoStageCLIContract(unittest.TestCase):
         self.assertEqual(same_arcs, all_arcs)
         self.assertEqual(full_from_decisions["sampling"]["episodes"]["unit"], "work_arc")
         self.assertIsNone(full_from_decisions["sampling"]["episodes"]["limit"])
+
+    def test_cli_and_gui_freeze_identical_spread_samples_and_joint_weights(self):
+        name = "spread"
+        _, report, chosen = self.evaluate(name, 3, "--max-sessions", "3", "--max-decisions", "13", "--seed", "41")
+        cli = [json.loads(line) for line in (self.root / name / "l3_judgements.jsonl").read_text().splitlines()]
+        weights = {ep["ep_uid"]: ep["inclusion_weight"] for session in cli for ep in session["episodes"]}
+        self.assertEqual(len(weights), 13)
+        gui = self.root / "gui-spread"
+        judge = FixedTwoPassJudge()
+        l2 = export_l2_shards(self.snapshot, gui, judge_model=judge.model_id, max_sessions=3,
+                              max_decisions=13, sample_seed=41)
+        for shard in l2["shards"]:
+            items = json.loads(Path(shard["input_path"]).read_text())["items"]
+            results = {item["item_id"]: {"episodes": judge._episodes(item["prompt"])} for item in items}
+            Path(shard["output_path"]).write_text(json.dumps({"binding": shard["binding"], "results": results}))
+        manifest = import_l2_and_export_l3(self.snapshot, gui, judge_model=judge.model_id)
+        self.assertEqual(manifest["sampling_meta"]["sampling_design_version"], 5)
+        self.assertEqual(manifest["episode_weights"], weights)
+        self.assertEqual(set(manifest["ep_meta"]), chosen)
+        self.assertEqual(manifest["sampling_meta"]["episodes"]["strata"], report["sampling"]["episodes"]["strata"])
 
     def test_default_decision_mode_batches_only_short_l2_sessions(self):
         requests, report, judged = self.evaluate("default", 3)

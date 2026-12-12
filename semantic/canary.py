@@ -10,9 +10,8 @@ Decouples L2 and L3 validation:
   agreement (>=85%), all hard anti-drift guards, and numeric `leniency_bias` (|bias| <= 0.12)
   for future cross-judge calibration.
 
-Results are persisted in a local SQLite cache so subsequent runs on the same model/spec
-complete in <5ms with 0 LLM calls. Transient CLI/auth failures (0 LLM-valid cases) are never
-cached so fixing authentication works cleanly on retry.
+Cache fully executed probes, including genuine guard failures. Partial transport or
+validation failures must not permanently disqualify a model after the problem clears.
 """
 from __future__ import annotations
 
@@ -30,7 +29,7 @@ from .cache import SemanticCache
 from .context_builder import SessionView, build_calibration_view
 from .l2_segmenter import prompt_sha256 as l2_prompt_sha256, segment_session
 from .l3_judge import judge_session, prompt_sha256 as l3_prompt_sha256
-from .llm_client import LLMBackend, ModelUnavailableError, NonRetryableLLMError
+from .llm_client import AuthenticationError, LLMBackend, ModelUnavailableError, NonRetryableLLMError
 from .schemas import VERDICT_POINTS
 
 DEFAULT_CANARY_PATH = Path(__file__).resolve().parent / "canary_samples.json"
@@ -44,6 +43,13 @@ def load_canary_suite(path: Path | str | None = None) -> tuple[dict[str, Any], s
     suite = json.loads(raw.decode("utf-8"))
     sha = hashlib.sha256(raw).hexdigest()[:16]
     return suite, sha
+
+
+def _complete_probe(payload: dict, suite: dict) -> bool:
+    """Also reject partial entries written before complete-probe caching."""
+    expected = len(suite["cases"])
+    return (expected > 0 and payload.get("valid_cases") == payload.get("total_cases") == expected
+            and bool(payload.get("llm_valid_cases")) and not payload.get("errors"))
 
 
 def build_canary_case_view(case: dict[str, Any]) -> tuple[SessionView, list[int]]:
@@ -73,6 +79,7 @@ def _eval_one_l2(case: dict[str, Any], backend: LLMBackend, max_retries: int) ->
             "valid": False,
             "error": redact_text(f"{type(exc).__name__}: {exc}"),
             "non_retryable": isinstance(exc, NonRetryableLLMError),
+            "auth_error": isinstance(exc, AuthenticationError),
             "model_unavailable": isinstance(exc, ModelUnavailableError),
             "stage_ok": False,
             "event_hits": 0,
@@ -127,11 +134,11 @@ def probe_l2_candidate(
             stage_kind="canary_l2",
             manifest_sha256=suite_sha,
             spec_version=L2_SPEC_VERSION,
-            judge_model=backend.model_id,
+            judge_model=backend.cache_model_id,
             prompt_sha256=p_sha,
             target_key=suite_id,
         )
-        if hit is not None:
+        if hit is not None and _complete_probe(hit[0], suite):
             payload, _meta = hit
             return {**payload, "cached": True, "wall_ms": 0}
 
@@ -195,7 +202,7 @@ def probe_l2_candidate(
         "event_hits": ev_hits,
         "event_total": ev_tot,
         "forbidden_failures": forbidden_failures,
-        "auth_error": any(r.get("non_retryable") and not r.get("model_unavailable") for r in case_rows),
+        "auth_error": any(r.get("auth_error") for r in case_rows),
         "model_unavailable": any(r.get("model_unavailable") for r in case_rows),
         "errors": [f"{r['case_id']}: {r['error']}" for r in case_rows if r.get("error")],
         "wall_ms": wall_ms,
@@ -203,12 +210,12 @@ def probe_l2_candidate(
         "cases": case_rows,
     }
 
-    if cache is not None and llm_valid_count > 0:
+    if cache is not None and _complete_probe(payload, suite):
         cache.put(
             stage_kind="canary_l2",
             manifest_sha256=suite_sha,
             spec_version=L2_SPEC_VERSION,
-            judge_model=backend.model_id,
+            judge_model=backend.cache_model_id,
             prompt_sha256=p_sha,
             target_key=suite_id,
             payload=payload,
@@ -234,6 +241,7 @@ def _eval_one_l3(case: dict[str, Any], backend: LLMBackend, max_retries: int) ->
             "valid": False,
             "error": redact_text(f"{type(exc).__name__}: {exc}"),
             "non_retryable": isinstance(exc, NonRetryableLLMError),
+            "auth_error": isinstance(exc, AuthenticationError),
             "model_unavailable": isinstance(exc, ModelUnavailableError),
             "check_results": [],
             "check_hits": 0,
@@ -316,7 +324,7 @@ def probe_l3_candidate(
     workers: int = 12,
     max_retries: int = 2,
 ) -> dict[str, Any]:
-    """Silently validate an L3 candidate backend against gold L2 episodes of the 5 synthetic cases."""
+    """Validate an L3 candidate against the synthetic suite's gold L2 episodes."""
     suite, suite_sha = load_canary_suite(suite_path)
     p_sha = l3_prompt_sha256()
     suite_id = str(suite.get("canary_suite_id") or "synthetic-micro-canary-v1")
@@ -326,11 +334,11 @@ def probe_l3_candidate(
             stage_kind="canary_l3",
             manifest_sha256=suite_sha,
             spec_version=L3_RUBRIC_VERSION,
-            judge_model=backend.model_id,
+            judge_model=backend.cache_model_id,
             prompt_sha256=p_sha,
             target_key=suite_id,
         )
-        if hit is not None:
+        if hit is not None and _complete_probe(hit[0], suite):
             payload, _meta = hit
             return {**payload, "cached": True, "wall_ms": 0}
 
@@ -391,7 +399,7 @@ def probe_l3_candidate(
         "check_total": chk_tot,
         "leniency_bias": leniency_bias,
         "guard_failures": guard_failures,
-        "auth_error": any(r.get("non_retryable") and not r.get("model_unavailable") for r in case_rows),
+        "auth_error": any(r.get("auth_error") for r in case_rows),
         "model_unavailable": any(r.get("model_unavailable") for r in case_rows),
         "errors": [f"{r['case_id']}: {r['error']}" for r in case_rows if r.get("error")],
         "wall_ms": wall_ms,
@@ -399,12 +407,12 @@ def probe_l3_candidate(
         "cases": case_rows,
     }
 
-    if cache is not None and llm_valid_count > 0:
+    if cache is not None and _complete_probe(payload, suite):
         cache.put(
             stage_kind="canary_l3",
             manifest_sha256=suite_sha,
             spec_version=L3_RUBRIC_VERSION,
-            judge_model=backend.model_id,
+            judge_model=backend.cache_model_id,
             prompt_sha256=p_sha,
             target_key=suite_id,
             payload=payload,

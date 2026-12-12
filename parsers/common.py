@@ -342,20 +342,35 @@ def make_step(tool_name, arguments, timestamp, workspace_path, call_id=None):
 
 
 _EXIT = re.compile(r"(?im)^\s*(?:Process exited with code|Exit code:|exited with status)\s*(-?\d+)\b")
+_RUNNING = re.compile(r"(?m)^Process running with session ID \d+")
+
+
+def launch_receipt(result):
+    """A PTY or script handle precedes completion. Ignore examples printed in stdout."""
+    if isinstance(result, dict):
+        return bool(result.get("session_id") and result.get("exit_code", result.get("exitCode")) is None)
+    if isinstance(result, list) and result and isinstance(result[0], dict):
+        result = result[0].get("text")
+    if not isinstance(result, str):
+        return False
+    header = result[:500].partition("\nOutput:")[0]
+    return header.startswith("Script running with cell ID ") or bool(_RUNNING.search(header) and not _EXIT.search(header))
 
 
 def finish_step(step, result, failed=None):
     """Apply an observed tool receipt, using structured status or an anchored runner exit code."""
     if result is not None:
         step["result"] = visible_payload(result)
+    elif failed is None:
+        return step
+    leaf = step["tool_name"].rsplit(".", 1)[-1].replace("_", "").lower()
+    may_launch = step.get("wrapper_evidence") or leaf in {"execcommand", "writestdin"}
+    if failed is not True and may_launch and launch_receipt(result):
+        step["end_observed"] = False
+        return step
     if step.get("wrapper_evidence"):
         if failed is True:
             step.update(is_error=True, outcome="error")
-            return step
-        first_text = (result if isinstance(result, str) else
-                      result[0].get("text", "") if isinstance(result, list) and result and isinstance(result[0], dict) else "")
-        if isinstance(first_text, str) and first_text.startswith("Script running with cell ID "):
-            step["end_observed"] = False
             return step
         code = _wrapper_receipt(result) if step["wrapper_evidence"] == "single_command_pending" else None
         if code is None:
@@ -368,28 +383,21 @@ def finish_step(step, result, failed=None):
             for key in ("is_write", "target_paths", "read_paths", "write_paths", "invoked_paths"):
                 step[key] = child[key]
         return step
-    # A PTY handle is a receipt for launching work, without its exit status.
-    leaf = step["tool_name"].rsplit(".", 1)[-1].replace("_", "").lower()
-    if failed is not True and leaf in {"execcommand", "writestdin"}:
-        if isinstance(result, dict) and result.get("session_id") and result.get("exit_code") is None:
-            step["end_observed"] = False
-            return step
-        if isinstance(result, str) and re.search(r"(?m)^Process running with session ID \d+", result[:500]):
-            step["end_observed"] = False
-            return step
     if failed is None:
         failed = False
+        code = None
         if isinstance(result, dict):
             failed = bool(result.get("is_error") or result.get("isError") or result.get("error"))
             code = result.get("exit_code", result.get("exitCode"))
             failed |= isinstance(code, int) and code != 0
         body = result if isinstance(result, str) else ""
-        if isinstance(result, dict) and isinstance(result.get("output"), str):
+        if not isinstance(code, int) and isinstance(result, dict) and isinstance(result.get("output"), str):
             body = result["output"]
         if isinstance(result, list):
             body = "\n".join(x.get("text", "") for x in result if isinstance(x, dict)
                              and isinstance(x.get("text"), str))
-        m = _EXIT.search(body[:1000])
+        runner = step.get("category") == "execute" or leaf == "writestdin"
+        m = _EXIT.search(body[:1000].partition("\nOutput:")[0]) if runner else None
         if m:
             failed |= int(m[1]) != 0
         failed |= body.startswith(("apply_patch verification failed:", "Failed to read file to update",

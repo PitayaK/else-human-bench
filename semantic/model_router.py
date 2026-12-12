@@ -30,12 +30,16 @@ from .canary import (
 )
 from .llm_client import (
     AnthropicHTTPBackend,
+    AuthenticationError,
     ClaudeCLIBackend,
     CodexCLIBackend,
     LLMBackend,
     LLMError,
+    MeteredBackend,
     OpenAIHTTPBackend,
     _find_binary,
+    subscription_cli_ready,
+    summarize_usage,
 )
 
 DEFAULT_PROFILES_PATH = Path(__file__).resolve().parent / "model_profiles.json"
@@ -69,6 +73,7 @@ class RoutingDecision:
     l3_canary: dict[str, Any] | None = None
     l2_attempts: list[dict[str, Any]] = field(default_factory=list)
     l3_attempts: list[dict[str, Any]] = field(default_factory=list)
+    canary_usage: dict[str, Any] = field(default_factory=dict)
 
     @property
     def leniency_bias(self) -> float | None:
@@ -126,6 +131,7 @@ class RoutingDecision:
             "l3_canary": _compact_probe(self.l3_canary),
             "l2_attempts": self.l2_attempts,
             "l3_attempts": self.l3_attempts,
+            "canary_usage": self.canary_usage,
         }
 
 
@@ -372,12 +378,14 @@ def instantiate_candidate(
     *,
     base_url: str | None = None,
     timeout_seconds: int = 180,
+    codex_judge_only: bool = False,
 ) -> LLMBackend:
     if cand.backend_name == "codex_cli":
         return CodexCLIBackend(
             model=cand.model,
             reasoning_effort=cand.effort or "low",
             timeout_seconds=timeout_seconds,
+            judge_only=codex_judge_only,
         )
     if cand.backend_name == "claude_cli":
         return ClaudeCLIBackend(
@@ -421,6 +429,8 @@ def _select_role_backend(
     canary_cache: SemanticCache | None,
     canary_suite_path: Path | str | None,
     canary_workers: int,
+    canary_max_retries: int,
+    usage_reports: list[dict],
 ) -> tuple[ModelCandidate, LLMBackend, dict[str, Any] | None, list[dict[str, Any]]]:
     attempts: list[dict[str, Any]] = []
     if skip_canary:
@@ -441,12 +451,15 @@ def _select_role_backend(
             )
             continue
 
+        meter = MeteredBackend(backend)
         probe = probe_fn(
-            backend,
+            meter,
             suite_path=canary_suite_path,
             cache=canary_cache,
             workers=canary_workers,
+            max_retries=canary_max_retries,
         )
+        usage_reports.append(meter.usage)
         attempts.append(
             {
                 "candidate": cand.describe(),
@@ -457,6 +470,7 @@ def _select_role_backend(
                 "score": probe.get("event_recall") if role == "l2" else probe.get("verdict_agreement"),
                 "leniency_bias": probe.get("leniency_bias"),
                 "cached": probe.get("cached", False),
+                "token_usage": meter.usage,
                 "wall_ms": probe.get("wall_ms", 0),
                 "errors": probe.get("errors") or [],
                 "model_unavailable": bool(probe.get("model_unavailable")),
@@ -468,7 +482,7 @@ def _select_role_backend(
             return cand, backend, probe, attempts
 
         if probe.get("auth_error"):
-            break
+            raise AuthenticationError(f"{cand.backend_name} login failed during the {role.upper()} probe.")
         if probe.get("model_unavailable"):
             continue
 
@@ -501,6 +515,8 @@ def resolve_routed_backends(
     canary_cache_path: Path | str | None = DEFAULT_CANARY_CACHE_PATH,
     canary_suite_path: Path | str | None = DEFAULT_CANARY_PATH,
     canary_workers: int = 12,
+    canary_max_retries: int = 2,
+    codex_judge_only: bool = False,
     profiles_path: Path | str | None = None,
     env: Mapping[str, str] | None = None,
     home_dir: Path | None = None,
@@ -508,6 +524,10 @@ def resolve_routed_backends(
     backend_factory: Callable[[ModelCandidate], LLMBackend] | None = None,
 ) -> RoutingDecision:
     """Silently detect host harness, pick L2/L3 model tiers, run cached synthetic canary, and escalate if needed."""
+    if codex_judge_only:
+        if backend not in ("auto", "codex_cli") or allow_paid_api:
+            raise ValueError("--codex-judge-only only supports the Codex subscription CLI")
+        backend = "codex_cli"
     profiles = load_model_profiles(profiles_path)
     if backend == "auto":
         harness_plan = detect_available_harnesses(
@@ -523,7 +543,8 @@ def resolve_routed_backends(
     l3_override = l3_model or model
 
     make_backend = backend_factory or (
-        lambda c: instantiate_candidate(c, base_url=base_url, timeout_seconds=timeout_seconds)
+        lambda c: instantiate_candidate(c, base_url=base_url, timeout_seconds=timeout_seconds,
+                                        codex_judge_only=codex_judge_only)
     )
 
     cache_ctx: SemanticCache | None = None
@@ -531,9 +552,19 @@ def resolve_routed_backends(
         cache_ctx = SemanticCache(canary_cache_path)
 
     failed_harnesses: list[str] = []
+    # Include probes on an earlier host even when its login failed mid-run.
+    usage_reports = []
     last_err: Exception | None = None
     try:
         for harness, reason in harness_plan:
+            # The direct CLI entry point and warm canary hits must honor the same
+            # subscription boundary as GUI preflight. Clearing environment keys
+            # alone does not rule out a CLI logged in with a stored API key.
+            if (backend_factory is None and harness in ("codex_cli", "claude_cli")
+                    and not subscription_cli_ready(harness, find_binary=find_binary, strict=True)):
+                failed_harnesses.append(harness)
+                last_err = AuthenticationError(f"{harness}: could not verify a subscription login.")
+                continue
             l2_cands = discover_candidates(
                 harness,
                 "l2",
@@ -561,6 +592,8 @@ def resolve_routed_backends(
                     canary_cache=cache_ctx,
                     canary_suite_path=canary_suite_path,
                     canary_workers=canary_workers,
+                    canary_max_retries=canary_max_retries,
+                    usage_reports=usage_reports,
                 )
                 l3_cand, l3_be, l3_probe, l3_attempts = _select_role_backend(
                     "l3",
@@ -570,8 +603,10 @@ def resolve_routed_backends(
                     canary_cache=cache_ctx,
                     canary_suite_path=canary_suite_path,
                     canary_workers=canary_workers,
+                    canary_max_retries=canary_max_retries,
+                    usage_reports=usage_reports,
                 )
-            except LLMError as exc:
+            except AuthenticationError as exc:
                 failed_harnesses.append(harness)
                 last_err = exc
                 continue
@@ -603,6 +638,7 @@ def resolve_routed_backends(
                 l3_canary=l3_probe,
                 l2_attempts=l2_attempts,
                 l3_attempts=l3_attempts,
+                canary_usage=summarize_usage(usage_reports),
             )
     finally:
         if cache_ctx is not None:

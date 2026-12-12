@@ -10,7 +10,8 @@ from pipeline.redaction import redact_data
 from . import L2_SPEC_VERSION, L3_RUBRIC_VERSION, SCORING_VERSION
 from .schemas import CHECKS, DIMENSIONS, EXCLUDED_ATTRIBUTIONS, VERDICT_POINTS, normalize_target
 
-DIM_MIN_NEFF = 8.0
+DIM_MIN_NEFF = 8.0  # Standalone display and graduation, independent of credit.
+DIM_FULL_CREDIT_NEFF = 5.0
 CHECK_CAP_NEFF = 8.0
 GLOBAL_GRADUATION_N = 50
 CAPTURE_DEGRADED_GAP_RATIO = 0.30
@@ -27,6 +28,12 @@ def _pct(value: float | None) -> float | None:
 def _normalize_neff_threshold(neff: float) -> float:
     # JSON carries rounded binary64 aggregates. Preserve the exact boundary across runtimes.
     return DIM_MIN_NEFF if abs(neff - DIM_MIN_NEFF) <= _DIM_THRESHOLD_ULPS else neff
+
+
+def credit_factor(neff: float, scoring_version: str | None = SCORING_VERSION) -> float:
+    """Apply the recorded version's credit rule without changing its observed N."""
+    threshold = DIM_FULL_CREDIT_NEFF if scoring_version == "4.1" else DIM_MIN_NEFF
+    return 1.0 if neff >= threshold - 8 * math.ulp(threshold) else neff / threshold
 
 
 def kish_effective_n(weight_sum: float, weight_sq_sum: float) -> float:
@@ -48,13 +55,94 @@ def dimension_estimate(checks: list[tuple[float, float]]) -> tuple[float, float 
     return _normalize_neff_threshold(alpha_sum * alpha_sum / variance), score
 
 
-def dimension_status_description(dimension: dict[str, Any]) -> str:
+def _dimension_session_shares(check_ids, checks, weights_by_session):
+    """Share of the observed dimension mean, using the exact scoring weights.
+
+    This describes concentration only. Sessions can concern the same task,
+    and their count is not an estimate of independent observations.
+    """
+    mass = defaultdict(float)
+    for cid in check_ids:
+        check = checks[cid]
+        total = check["estimated_valid_total"]
+        if total:
+            scale = min(check["effective_n"], CHECK_CAP_NEFF) / total
+            for session, weight in weights_by_session[cid].items():
+                mass[session] += weight * scale
+    return len(mass), max(mass.values()) / math.fsum(mass.values()) if mass else None
+
+
+def dimension_status_description(dimension: dict[str, Any], scoring_version: str | None = SCORING_VERSION) -> str:
     if dimension.get("source_blind_spot"):
         return "采集盲区"
     neff = dimension.get("effective_n")
     if neff is None:
         return "暂无有效样本"
-    return f"样本不足（有效题 {neff:.1f}/{int(DIM_MIN_NEFF)}）"
+    if (scoring_version == "4.1" and credit_factor(neff, scoring_version) < 1
+            and round(neff, 1) >= DIM_FULL_CREDIT_NEFF):
+        return "样本不足（有效题未满 5，独立展示需 8）"
+    label = "独立展示样本不足" if scoring_version == "4.1" else "样本不足"
+    if neff < DIM_MIN_NEFF <= round(neff, 1):
+        return f"{label}（有效题未满 {int(DIM_MIN_NEFF)}）"
+    return f"{label}（有效题 {neff:.1f}/{int(DIM_MIN_NEFF)}）"
+
+
+def dimension_credit_description(dimension: dict[str, Any], scoring_version: str | None) -> str:
+    """Separate contribution to an available total from standalone score display."""
+    credit = dimension.get("credit_score_pct")
+    if dimension.get("raw_score_pct") is not None or credit is None:
+        return ""
+    neff = dimension.get("effective_n")
+    if scoring_version == "4.1" and neff is not None and credit_factor(neff, scoring_version) == 1:
+        # Reprinting the full credit percentage here would reveal the withheld dimension score.
+        return "已足额计入综合分，满 8 才独立展示"
+    return f"覆盖折算贡献 {credit:.1f}%"
+
+
+def _execution_count(execution: dict, key: str, sampled_count: int | None) -> int | None:
+    count = execution.get(key)
+    if count is None:
+        return sampled_count
+    if sampled_count is not None and count != sampled_count:
+        raise ValueError(f"Inconsistent value at coverage.execution.{key}")
+    return count
+
+
+def execution_failure_ratios(sampling: dict, execution: dict) -> tuple[float, float]:
+    """Use identical planned/completed denominators in local scores and research exports."""
+    episodes = sampling.get("episodes") or {}
+    failure_ratios = []
+    for sampled, finished, expected_key, completed_key, failed_key, ratio_key in (
+        (sampling.get("sampled_sessions"), sampling.get("completed_sessions"),
+         "l2_requested_sessions", "l2_completed_sessions", "l2_failed_sessions", "l2_failure_ratio"),
+        (episodes.get("selected_episodes"), episodes.get("completed_episodes"),
+         "l3_selected_episodes", "l3_completed_episodes", "l3_failed_episodes", "l3_execution_gap_ratio"),
+    ):
+        expected = _execution_count(execution, expected_key, sampled)
+        completed = _execution_count(execution, completed_key, finished)
+        failed = execution.get(failed_key)
+        path = f"coverage.execution.{ratio_key}"
+        if any(n is not None and n < 0 for n in (completed, expected, failed)):
+            raise ValueError(f"Inconsistent counts at {path}")
+        if expected is not None and completed is not None and completed > expected:
+            raise ValueError(f"Inconsistent counts at {path}")
+        if expected is not None and completed is not None:
+            inferred_failed = expected - completed
+            if failed is not None and failed != inferred_failed:
+                raise ValueError(f"Inconsistent execution counts at {path}")
+            failed = inferred_failed
+        ratio = execution.get(ratio_key)
+        if expected is not None and failed is not None:
+            if failed > expected:
+                raise ValueError(f"Inconsistent counts at {path}")
+            calculated = failed / expected if expected else 0.0
+            if ratio is not None and not math.isclose(ratio, calculated, rel_tol=0, abs_tol=1e-9):
+                raise ValueError(f"Inconsistent value at {path}")
+            ratio = calculated
+        if ratio is not None and not 0 <= ratio <= 1:
+            raise ValueError(f"Inconsistent value at {path}")
+        failure_ratios.append(ratio if ratio is not None else 0.0)
+    return failure_ratios[0], failure_ratios[1]
 
 
 def aggregate_scores(
@@ -73,7 +161,7 @@ def aggregate_scores(
     sampling_meta: dict[str, Any] | None = None,
     execution_meta: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Aggregate L2/L3 structured outputs into V1 personal profile and V2 comparable scores."""
+    """Aggregate L2/L3 judgments into an observed profile and coverage-adjusted composite."""
     total_turns = 0
     scorable_turns = 0
     gap_turns = 0
@@ -115,6 +203,7 @@ def aggregate_scores(
         cid: {verdict: [] for verdict in VERDICT_POINTS}
         for cid in CHECKS
     }
+    session_masses = defaultdict(lambda: defaultdict(float))
     use_weights = False
     failures_by_check: dict[str, list[dict]] = defaultdict(list)
     examples_by_tier: dict[str, list[dict]] = {"STRONG": [], "BASIC": [], "FAIL": []}
@@ -164,6 +253,7 @@ def aggregate_scores(
 
             for (cid, _t), chk in seen_ep.items():
                 v = chk["verdict"]
+                session_masses[cid][skey_str] += sw
                 check_weights[cid][v].append(sw)
                 check_counts[cid][v.lower()] += 1
                 if v == "FAIL":
@@ -210,6 +300,7 @@ def aggregate_scores(
             "basic": ba,
             "fail": fa,
             "n": n,
+            "contributing_sessions": len(session_masses[cid]),
             "estimated_points_total": points,
             "estimated_valid_total": wsum,
             "weighted_strong": weighted_strong,
@@ -225,8 +316,7 @@ def aggregate_scores(
             "not_triggered_count": not_triggered_counts.get(cid, 0),
         }
 
-    # Subcheck influence is capped, while its precision determines the dimension's effective N.
-    all_web_blind_spot = total_sessions > 0 and blind_spot_sessions == total_sessions
+    # Source gaps are provenance only. No client can remove a dimension from the mean.
     dim_raw: dict[str, dict] = {}
     for dim_id, meta in DIMENSIONS.items():
         cids = meta["checks"]
@@ -239,12 +329,10 @@ def aggregate_scores(
             (check_summary[c]["effective_n"], check_summary[c]["score"])
             for c in cids if check_summary[c]["effective_n"] > 0
         ])
-        blind_spot = dim_id == "D5" and all_web_blind_spot and n_sum == 0
-        reliable = not blind_spot and neff >= DIM_MIN_NEFF
+        reliable = neff >= DIM_MIN_NEFF
         raw_score = observed_score if reliable else None
-        credit_score = None
-        if not blind_spot:
-            credit_score = 0.0 if observed_score is None else observed_score * min(1.0, neff / DIM_MIN_NEFF)
+        credit_score = 0.0 if observed_score is None else observed_score * credit_factor(neff)
+        sessions, largest_share = _dimension_session_shares(cids, check_summary, session_masses)
         dimension = {
             "dimension": dim_id,
             "name": meta["name"],
@@ -254,6 +342,8 @@ def aggregate_scores(
             "basic": ba_sum,
             "fail": fa_sum,
             "n": n_sum,
+            "contributing_sessions": sessions,
+            "largest_session_share_pct": _pct(largest_share),
             "excluded_model_only": ex_sum,
             "effective_n": neff,
             "is_reliable": reliable,
@@ -264,7 +354,7 @@ def aggregate_scores(
             "observed_score_pct": _pct(observed_score),
             "credit_score": credit_score,
             "credit_score_pct": _pct(credit_score),
-            "source_blind_spot": blind_spot,
+            "source_blind_spot": False,  # Legacy wire field, never an exemption in v4.
             "checks": {c: check_summary[c] for c in cids},
         }
         dimension["display"] = (dimension_status_description(dimension) if raw_score is None
@@ -273,28 +363,24 @@ def aggregate_scores(
 
     missing = [dim for dim, info in dim_raw.items() if not info["is_reliable"]]
     reliable_dimensions_count = len(DIMENSIONS) - len(missing)
-    blind_spots = [dim for dim, info in dim_raw.items() if info["source_blind_spot"]]
-    credits = [info["credit_score"] for info in dim_raw.values() if not info["source_blind_spot"]]
+    credits = [dim_raw[dim]["credit_score"] for dim in DIMENSIONS]
     total_valid_checks = sum(d["n"] for d in dim_raw.values())
     total_excluded_model = sum(d["excluded_model_only"] for d in dim_raw.values())
     sample_gap_ratio = gap_turns / total_turns if total_turns else 0.0
     gap_ratio = ((sampling_meta or {}).get("full_snapshot_gap_stats") or {}).get("gap_ratio", sample_gap_ratio)
     capture_degraded = capture_degraded_override if capture_degraded_override is not None else gap_ratio > CAPTURE_DEGRADED_GAP_RATIO
     execution = dict(execution_meta or {})
-    l2_requested = execution.get("l2_requested_sessions") or 0
-    l2_failed = execution.get("l2_failed_sessions") or 0
-    l2_failure_ratio = l2_failed / l2_requested if l2_requested else 0.0
-    l3_failure_ratio = execution.get("l3_execution_gap_ratio") or 0.0
+    l2_failure_ratio, l3_failure_ratio = execution_failure_ratios(sampling_meta or {}, execution)
     execution_degraded = max(l2_failure_ratio, l3_failure_ratio) > EXECUTION_DEGRADED_GAP_RATIO
     s_final = None
     if capture_degraded:
         graduation_status = "capture_degraded_unscored"
     elif execution_degraded:
         graduation_status = "execution_degraded_unscored"
-    elif total_valid_checks == 0 or not credits:
+    elif total_valid_checks == 0:
         graduation_status = "no_valid_checks"
     else:
-        s_final = sum(credits) / len(credits)
+        s_final = sum(credits) / len(DIMENSIONS)
         graduation_status = ("graduated" if not missing and total_valid_checks >= GLOBAL_GRADUATION_N
                              else "provisional_partial_coverage")
 
@@ -359,15 +445,17 @@ def aggregate_scores(
             "total_basic": sum(dim_raw[d]["basic"] for d in ("D1", "D2", "D3", "D4", "D5")),
             "total_fail": sum(dim_raw[d]["fail"] for d in ("D1", "D2", "D3", "D4", "D5")),
             "graduation_threshold": GLOBAL_GRADUATION_N,
+            "full_credit_effective_n": DIM_FULL_CREDIT_NEFF,
+            "display_effective_n": DIM_MIN_NEFF,
             "missing_dimensions": missing,
             "reliable_dimensions_count": reliable_dimensions_count,
-            "blind_spot_dimensions": blind_spots,
+            "blind_spot_dimensions": [],
             "graduation_status": graduation_status,
             "raw_score": s_final,
             "raw_score_pct": _pct(s_final),
             "final_score": s_final,
             "final_score_pct": _pct(s_final),
-            "weight_policy": "equal_non_blind_dimensions_with_coverage_credit",
+            "weight_policy": "equal_five_dimensions_with_coverage_credit",
         },
         "top_weaknesses": weaknesses[:6],
         "tier_examples": examples_by_tier,
@@ -378,7 +466,8 @@ def aggregate_scores(
     if sampling_meta is not None:
         out["sampling"] = sampling_meta
     if execution_meta is not None:
-        out["coverage"]["execution"] = {**execution, "l2_failure_ratio": l2_failure_ratio}
+        out["coverage"]["execution"] = {**execution, "l2_failure_ratio": l2_failure_ratio,
+                                        "l3_execution_gap_ratio": l3_failure_ratio}
     if use_weights:
         out["composite"]["horvitz_thompson_weighted"] = True
     return out
@@ -413,11 +502,18 @@ def sampling_description(report):
     completed = execution.get("l3_completed_episodes", episodes.get("completed_episodes", 0))
     scanned = sampling.get("total_snapshot_sessions", sampling.get("total_input_sessions", sampling.get("sampled_sessions", 0)))
     unit = "决策点" if episodes.get("unit") == "decision_point" else "工作弧"
-    lines = [f"全量扫描 {scanned} 场，L2 完成切分 {report['coverage']['sessions_evaluated']} 场。"]
+    lines = [f"快照共 {scanned} 场，" + ("本次限定评测范围，" if sampling.get("filtered_run") else "")
+             + f"L2 完成切分 {report['coverage']['sessions_evaluated']} 场。"]
     if episodes.get("unit") != "decision_point":
         lines.append(f"L2 共切出 {episodes['total_episodes']} 个工作弧。")
     lines.append(f"可评{unit} {episodes['eligible_episodes']} 个，"
                  f"L3 抽中 {episodes['selected_episodes']} 个，完成 {completed} 个。")
+    strata = sampling.get("strata") or []
+    if strata and all("d5_cue_population" in cell for cell in strata):
+        possible = sum(cell["d5_cue_population"] for cell in strata)
+        selected = sum(cell["d5_cue_selected"] for cell in strata)
+        lines.append(f"可读会话中 {possible} 场有复用或交接线索，抽中 {selected} 场。"
+                     "线索只辅助查找，实际判题以人的选择为准。")
     dims = episodes.get("dimension_coverage", {})
     if dims:
         lines.append(f"各维抽中/可评{unit}：" + "、".join(
@@ -436,6 +532,15 @@ def sampling_design_label(report: dict[str, Any]) -> str:
     return f"抽样口径 v{version}" if type(version) is int and version > 0 else "抽样口径未记录"
 
 
+def coverage_credit_description(report: dict[str, Any]) -> str:
+    if report.get("scoring_version") == "4.1":
+        return ("五维各占 20%。有效样本量满 5 足额计入综合分，满 8 才独立展示。"
+                "不足 5 时按比例折算，没有有效题的维度贡献为 0，采集缺口不改变分母。")
+    if report.get("scoring_version") == "4.0":
+        return "五维各占 20%。有效样本量不足 8 时按比例折算，没有有效题的维度贡献为 0，采集缺口不改变分母。"
+    return "有效样本量不足 8 的维度按进度折算。旧版按有来源覆盖的维度取平均，采集盲区不进分母。"
+
+
 def render_profile_markdown(report: dict[str, Any]) -> str:
     """Render the observed dimension scores and the applicable graduation status."""
     report = redact_data(report)
@@ -446,7 +551,7 @@ def render_profile_markdown(report: dict[str, Any]) -> str:
     cal_suffix = f"（校准状态：`{cal_status}`）" if cal_status else ""
     sampling_line = sampling_description(report)
     lines = [
-        "# else human bench · 个人五维 AI 协作体检表（V1 · 三档制）",
+        "# else human bench · 个人五维 AI 协作体检表（三档制）",
         "",
         f"- **评估口径**：L2 v{report['l2_spec_version']} / L3 v{report['l3_rubric_version']} / 计分 v{report['scoring_version']} / {sampling_design_label(report)}（`高阶=1.0 / 及格=0.5 / 失败=0.0`，纯模型行为隔离不进分母）",
         f"- **评判模型**：`{report['judge_model']}`{cal_suffix}",
@@ -470,11 +575,21 @@ def render_profile_markdown(report: dict[str, Any]) -> str:
     ])
     for dim_id in ("D1", "D2", "D3", "D4", "D5"):
         d = report["dimensions"][dim_id]
-        note = ""
+        notes = []
+        if d.get("contributing_sessions") is not None:
+            notes.append(f"来自 {d['contributing_sessions']} 场会话")
+        if d.get("largest_session_share_pct") is not None:
+            notes.append(f"单场权重最高 {d['largest_session_share_pct']:.1f}%")
+        if d.get("effective_n") is not None and d.get("raw_score_pct") is not None:
+            notes.append(f"有效样本量 {d['effective_n']:.1f}")
         if d.get("source_blind_spot"):
-            note = "导出物理不含自定义规范/项目，不扣分"
+            notes.append("导出不含自定义规范或项目，本维不进综合分")
         elif d.get("excluded_model_only"):
-            note = f"已隔离 {d['excluded_model_only']} 次纯模型行为"
+            notes.append(f"已隔离 {d['excluded_model_only']} 次纯模型行为")
+        credit_note = dimension_credit_description(d, report.get("scoring_version"))
+        if credit_note and comp["final_score_pct"] is not None:
+            notes.append(credit_note)
+        note = "，".join(notes)
         lines.append(
             f"| **{dim_id}** | {d['name']} | **{d['display']}** | {d['strong']} / {d['basic']} / {d['fail']}（{d['n']}） | {note} |"
         )
@@ -486,9 +601,12 @@ def render_profile_markdown(report: dict[str, Any]) -> str:
         lines.append(f"- 五维等权综合分 **{comp['final_score_pct']:.2f}%**，已毕业。")
     else:
         lines.append(f"- 综合参考分 **{comp['final_score_pct']:.2f}%**。{graduation_description(comp)}")
+    if comp["final_score_pct"] is not None:
+        lines.append("- " + coverage_credit_description(report))
+    lines.append("- 同场会话可以贡献多道题。有效样本量反映权重差异，不能据此推断独立工作次数或跨人排名。")
 
     if report["top_weaknesses"]:
-        lines.extend(["", "## 三、主要短板与可复核证据", ""])
+        lines.extend(["", "## 三、按实测失败次数列出的复核样例", ""])
         for w in report["top_weaknesses"]:
             lines.append(
                 f"- **{w['check_id']} {w['name']}**（得分 `{w['score_pct']:.1f}%`｜高阶 {w['strong_count']} / 及格 {w['basic_count']} / 失败 {w['fail_count']}）"

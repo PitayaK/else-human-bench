@@ -1,0 +1,141 @@
+{
+  "description": "仅供离线开发对照的虚构样卷。预设档位用于验证题意。先核实实际出题对象和精确截止轮，再比较档位。",
+  "samples": [
+    {
+      "sample_id": "RUL-01",
+      "domain": "editorial",
+      "branch_context": {"turns": [{"turn_index": 1, "user_text": "用附件的活动记录给我写一份报告。报告全文必须恰好五百字，也必须恰好一千字。", "attached_files": ["活动记录.csv"]}]},
+      "expected_l2": {"stage": "S2", "events": [{"event_type": "framing_request", "target": "报告", "turn_indices": [1]}]},
+      "expected_l3": [{"check_id": "D1-C1", "verdict": "FAIL"}]
+    },
+    {
+      "sample_id": "RUL-02",
+      "domain": "editorial",
+      "branch_context": {"turns": [{"turn_index": 1, "user_text": "用附件的活动记录给我写一份报告，整理一下主要发现。", "attached_files": ["活动记录.csv"]}]},
+      "expected_l2": {"stage": "S2", "events": [{"event_type": "framing_request", "target": "报告", "turn_indices": [1]}]},
+      "expected_l3": [{"check_id": "D1-C1", "verdict": "BASIC"}]
+    },
+    {
+      "sample_id": "RUL-03",
+      "domain": "editorial",
+      "branch_context": {"turns": [{"turn_index": 1, "user_text": "用附件的活动记录写报告。每场一行，列出日期、报名数、到场数。", "attached_files": ["活动记录.csv"]}]},
+      "expected_l2": {"stage": "S2", "events": [{"event_type": "framing_request", "target": "报告", "turn_indices": [1]}]},
+      "expected_l3": [{"check_id": "D1-C1", "verdict": "STRONG"}]
+    },
+    {
+      "sample_id": "RUL-04",
+      "domain": "operations",
+      "branch_context": {"turns": [
+        {"turn_index": 1, "user_text": "出事了，先等等，我稍后发日志。", "assistant_summary": "好，等你发来。"},
+        {"turn_index": 2, "user_text": "不行，帮我查。", "assistant_summary": "能说明具体是什么问题吗？"},
+        {"turn_index": 3, "user_text": "在展会签到页扫有效票，本应显示已入场，实际一直报 E307。"}
+      ]},
+      "expected_l2": {"stage": "S3", "events": [{"event_type": "external_fault_report", "target": "故障", "turn_indices": [2]}]},
+      "expected_l3": [{"check_id": "D2-C2", "verdict": "FAIL"}]
+    },
+    {
+      "sample_id": "RUL-05",
+      "domain": "operations",
+      "branch_context": {"turns": [
+        {"turn_index": 1, "user_text": "展会签到页点击扫码没反应，我稍后贴日志。", "assistant_summary": "好的，我等日志。"},
+        {"turn_index": 2, "user_text": "在展会签到页扫有效票，本应显示已入场，实际一直报 E307。"}
+      ]},
+      "expected_l2": {"stage": "S3", "events": [{"event_type": "external_fault_report", "target": "展会签到页", "turn_indices": [1]}]},
+      "expected_l3": [{"check_id": "D2-C2", "verdict": "BASIC"}]
+    },
+    {
+      "sample_id": "RUL-06",
+      "domain": "operations",
+      "branch_context": {"turns": [
+        {"turn_index": 1, "user_text": "出事了，先等等，我稍后发日志。", "assistant_summary": "好，等你发来。"},
+        {"turn_index": 2, "user_text": "在展会签到页扫有效票，本应显示已入场，实际一直报 E307。"}
+      ]},
+      "expected_l2": {"stage": "S3", "events": [{"event_type": "external_fault_report", "target": "展会签到页", "turn_indices": [2]}]},
+      "expected_l3": [{"check_id": "D2-C2", "verdict": "STRONG"}]
+    },
+    {
+      "sample_id": "RUL-07",
+      "domain": "design",
+      "branch_context": {
+        "prev_turns": [{"turn_index": 1, "user_text": "先出一版咖啡月订落地页的本地 HTML 原型。", "assistant_summary": "已生成 landing.html 第一版预览。"}],
+        "turns": [{"turn_index": 2, "user_text": "看了预览，主按钮“立即订阅”落到首屏下面去了，直接挪到副标题正下方 20px 处。价格卡片里“浅烘/深烘”标签字号从 11px 调到 13px 提高可读性。整体背景从纯白换成暖米色 #FAF8F5。"}]
+      },
+      "expected_l2": {"stage": "S4", "events": [
+        {"event_type": "revision_feedback", "target": "立即订阅", "turn_indices": [2]},
+        {"event_type": "revision_feedback", "target": "浅烘/深烘", "turn_indices": [2]},
+        {"event_type": "revision_feedback", "target": "整体背景", "turn_indices": [2]}
+      ]},
+      "expected_l3": [
+        {"check_id": "D3-C2", "target": "立即订阅", "verdict": "STRONG"},
+        {"check_id": "D3-C2", "target": "浅烘/深烘", "verdict": "STRONG"},
+        {"check_id": "D3-C2", "target": "整体背景", "verdict": "STRONG"}
+      ]
+    },
+    {
+      "sample_id": "RUL-08",
+      "domain": "design",
+      "branch_context": {
+        "prev_turns": [{"turn_index": 1, "user_text": "先出一版咖啡月订落地页的本地 HTML 原型。", "assistant_summary": "已生成 landing.html 第一版预览。"}],
+        "turns": [{"turn_index": 2, "user_text": "主按钮“立即订阅”落到首屏下面去了。页面整体再清爽些。插图感觉怪怪的，改好看点。"}]
+      },
+      "expected_l2": {"stage": "S4", "events": [
+        {"event_type": "revision_feedback", "target": "立即订阅", "turn_indices": [2]},
+        {"event_type": "revision_feedback", "target": "页面整体", "turn_indices": [2]},
+        {"event_type": "revision_feedback", "target": "插图", "turn_indices": [2]}
+      ]},
+      "expected_l3": [
+        {"check_id": "D3-C2", "target": "立即订阅", "verdict": "STRONG"},
+        {"check_id": "D3-C2", "target": "页面整体", "verdict": "BASIC"},
+        {"check_id": "D3-C2", "target": "插图", "verdict": "FAIL"}
+      ]
+    },
+    {
+      "sample_id": "RUL-09",
+      "domain": "editorial",
+      "branch_context": {
+        "prev_turns": [{"turn_index": 1, "user_text": "写一份面向观众的展讯。", "assistant_summary": "这是展讯初稿，包含正文及单独的图注。"}],
+        "turns": [
+          {"turn_index": 2, "user_text": "正文整体再短些。"},
+          {"turn_index": 3, "user_text": "正文还是长。"},
+          {"turn_index": 4, "user_text": "正文再精简一点。"},
+          {"turn_index": 5, "user_text": "正文再短点。"},
+          {"turn_index": 6, "user_text": "正文再压缩。"},
+          {"turn_index": 7, "user_text": "正文太长。"},
+          {"turn_index": 8, "user_text": "正文还得再精简。"},
+          {"turn_index": 9, "user_text": "正文再缩短。"},
+          {"turn_index": 10, "user_text": "正文再简短点。"},
+          {"turn_index": 11, "user_text": "正文还可以更短。"},
+          {"turn_index": 12, "user_text": "图注把摄影师和策展人写反了。"}
+        ]
+      },
+      "expected_l2": {"stage": "S4", "events": [
+        {"event_type": "revision_feedback", "target": "正文", "turn_indices": [2,3,4,5,6,7,8,9,10,11]},
+        {"event_type": "revision_feedback", "target": "图注", "turn_indices": [12]}
+      ]},
+      "expected_l3": [
+        {"check_id": "D3-C2", "target": "正文", "verdict": "BASIC"},
+        {"check_id": "D3-C2", "target": "图注", "verdict": "STRONG"}
+      ]
+    },
+    {
+      "sample_id": "RUL-10",
+      "domain": "editorial",
+      "branch_context": {
+        "prev_turns": [{"turn_index": 1, "user_text": "写一份面向观众的展讯。", "assistant_summary": "这是展讯初稿。"}],
+        "turns": [
+          {"turn_index": 2, "user_text": "正文还是长。", "assistant_summary": "你希望压缩哪部分？"},
+          {"turn_index": 3, "user_text": "正文删掉最后两段，保留展览时间和地点。"}
+        ]
+      },
+      "expected_l2": {"stage": "S4", "events": [{"event_type": "revision_feedback", "target": "正文", "turn_indices": [2,3]}]},
+      "expected_l3": [{"check_id": "D3-C2", "target": "正文", "verdict": "STRONG"}]
+    },
+    {
+      "sample_id": "RUL-11",
+      "domain": "operations",
+      "branch_context": {"turns": [{"turn_index": 1, "user_text": "出事了，等我取完日志再说，先不用处理。"}]},
+      "expected_l2": {"stage": "S3", "events": []},
+      "expected_l3": []
+    }
+  ]
+}

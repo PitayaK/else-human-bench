@@ -15,7 +15,9 @@ from .scoring import (
     DIM_MIN_NEFF,
     EXECUTION_DEGRADED_GAP_RATIO,
     GLOBAL_GRADUATION_N,
+    credit_factor,
     dimension_estimate,
+    execution_failure_ratios,
     kish_effective_n,
 )
 
@@ -187,15 +189,6 @@ def _checked_ratio(numerator: int | None, denominator: int | None, reported: flo
     return calculated
 
 
-def _execution_count(execution: dict, key: str, sampled_count: int | None) -> int | None:
-    count = execution.get(key)
-    if count is None:
-        return sampled_count
-    if sampled_count is not None and count != sampled_count:
-        raise ValueError(f"Inconsistent value at coverage.execution.{key}")
-    return count
-
-
 def _coverage_gates(coverage: dict, sampling_design_version: int | None) -> tuple[bool, bool]:
     snapshot = coverage["full_snapshot_gap_stats"]
     evidence_ratio = coverage["evidence_gap_ratio"]
@@ -211,33 +204,15 @@ def _coverage_gates(coverage: dict, sampling_design_version: int | None) -> tupl
                    ("completed_sessions", "sampled_sessions", "total_scorable_sessions")), "L2 sampling")
     episodes = sampling["episodes"]
     unit = episodes.get("unit")
-    if unit is None and (sampling_design_version == 4 or "limit" in episodes):
+    if unit is None and (sampling_design_version in (4, 5) or "limit" in episodes):
         raise ValueError("Missing required field at coverage.sampling.episodes.unit")
-    if unit == "decision_point" and sampling_design_version != 4:
-        raise ValueError("Decision points require sampling design v4 at coverage.sampling.episodes.unit")
+    if unit == "decision_point" and sampling_design_version not in (4, 5):
+        raise ValueError("Decision points require sampling design v4 or v5 at coverage.sampling.episodes.unit")
     _ordered(tuple(episodes[name] for name in
                    ("completed_episodes", "selected_episodes", "eligible_episodes")), "L3 sampling")
     _ordered((episodes["selected_episodes"], episodes.get("limit")), "coverage.sampling.episodes.limit")
 
-    execution = coverage["execution"]
-    failure_ratios = []
-    for sampled, finished, expected_key, completed_key, failed_key, ratio_key in (
-        (sampling["sampled_sessions"], sampling["completed_sessions"],
-         "l2_requested_sessions", "l2_completed_sessions", "l2_failed_sessions", "l2_failure_ratio"),
-        (episodes["selected_episodes"], episodes["completed_episodes"],
-         "l3_selected_episodes", "l3_completed_episodes", "l3_failed_episodes", "l3_execution_gap_ratio"),
-    ):
-        expected = _execution_count(execution, expected_key, sampled)
-        completed = _execution_count(execution, completed_key, finished)
-        failed = execution.get(failed_key)
-        path = f"coverage.execution.{ratio_key}"
-        _ordered((completed, expected), path)
-        if expected is not None and completed is not None:
-            inferred_failed = expected - completed
-            if failed is not None and failed != inferred_failed:
-                raise ValueError(f"Inconsistent execution counts at {path}")
-            failed = inferred_failed
-        failure_ratios.append(_checked_ratio(failed, expected, execution.get(ratio_key), path))
+    failure_ratios = execution_failure_ratios(sampling, coverage["execution"])
     capture_degraded = gap_ratio > CAPTURE_DEGRADED_GAP_RATIO
     execution_degraded = max(failure_ratios) > EXECUTION_DEGRADED_GAP_RATIO
     if coverage["capture_degraded"] != capture_degraded:
@@ -258,8 +233,12 @@ def validate_research_submission(payload: Any) -> None:
         if count > profile["event_type_counts"][event]:
             raise ValueError(f"Inconsistent event and arc counts at event_arc_counts.{event}")
 
-    sampling_design_version = payload["submission_meta"]["bench_versions"].get("sampling_design_version")
-    capture_degraded, execution_degraded = _coverage_gates(profile["coverage"], sampling_design_version)
+    versions = payload["submission_meta"]["bench_versions"]
+    fixed_denominator = versions["scoring_version"] in ("4.0", "4.1")
+    for key in ("l2_spec_version", "l3_rubric_version"):
+        if (versions[key] == "3.1") != fixed_denominator:
+            raise ValueError(f"Inconsistent value at submission_meta.bench_versions.{key}")
+    capture_degraded, execution_degraded = _coverage_gates(profile["coverage"], versions.get("sampling_design_version"))
     checks = profile["checks"]
     credits = []
     blind_spots = []
@@ -277,6 +256,8 @@ def validate_research_submission(payload: Any) -> None:
         path = f"dimensions.{dimension}"
         _match_number(observed["effective_n"], neff, 1e-3, f"{path}.effective_n")
         blind = observed["source_blind_spot"]
+        if fixed_denominator and blind:
+            raise ValueError(f"Inconsistent value at {path}.source_blind_spot")
         reliable = not blind and neff >= DIM_MIN_NEFF
         reliable_count += reliable
         _match_number(observed["raw_score_pct"], score * 100 if reliable else None, 0.02, f"{path}.raw_score_pct")
@@ -284,10 +265,10 @@ def validate_research_submission(payload: Any) -> None:
         if blind:
             blind_spots.append(dimension)
         else:
-            credit = 0.0 if score is None else score * min(1.0, neff / DIM_MIN_NEFF)
+            credit = 0.0 if score is None else score * credit_factor(neff, versions["scoring_version"])
             credits.append(credit)
         _match_number(observed["credit_score_pct"], credit * 100 if credit is not None else None,
-                      0.02, f"{path}.credit_score_pct")
+                      0 if fixed_denominator and credit == 0 else 0.02, f"{path}.credit_score_pct")
 
     composite = profile["composite"]
     final_score = None

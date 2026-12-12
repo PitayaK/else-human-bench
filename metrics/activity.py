@@ -105,7 +105,8 @@ def breadth(sessions, home):
         path = normalize_path(s.get("workspace_path"), None, source_home)
         if native:
             key = f"{s['client']}:{s.get('account_id') or ''}:{native}"
-        elif (path and path not in ("/", source_home) and
+        elif (path and path not in ("/", normalize_path(source_home, None, source_home)) and
+              not (len(path) == 3 and path.endswith(":/")) and
               not any(path == tmp or path.startswith(tmp + "/") for tmp in
                       ("/tmp", "/private/tmp", "/var/tmp", "/private/var/folders", "/var/folders"))):
             key = path

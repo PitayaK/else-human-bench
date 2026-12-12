@@ -1,10 +1,15 @@
-"""Finite populations and fabricated decisions for the v3 sampling and graduation contracts."""
+"""Finite populations and fabricated decisions for the sampling and graduation contracts."""
+from collections import Counter
+from itertools import product
 import json
 import unittest
 
 from scripts.build_report import render_html
 from semantic.context_builder import SessionView
-from semantic.sampler import DEFAULT_MAX_DECISIONS, plan_decision_sample, plan_episode_sample, plan_semantic_sample
+from semantic.sampler import (
+    DEFAULT_MAX_DECISIONS, _decision_question_quotas, _systematic_indices,
+    plan_decision_sample, plan_episode_sample, plan_semantic_sample,
+)
 from semantic.scoring import aggregate_scores, render_profile_markdown
 from semantic.submission import audit_submission_privacy, build_anonymous_submission
 from tests.test_sampler_and_weighting import _make_session
@@ -93,6 +98,71 @@ class EpisodeSamplingTests(unittest.TestCase):
             self.assertGreaterEqual(cell["selected"], min(cell["population"], 8))
             self.assertEqual(cell["probability"], cell["selected"] / cell["population"])
         self.assertAlmostEqual(sum(plan.episode_weights.values()), len(pairs))
+
+    def test_question_seats_balance_available_types_and_redistribute_unused_seats(self):
+        pairs = arc_population([["method_reuse_opportunity"]] * 90 + [["cross_session_handoff"]] * 10)
+        for cap, counts in ((10, (5, 5)), (15, (8, 7)), (20, (10, 10)), (22, (12, 10))):
+            with self.subTest(cap=cap):
+                plan = plan_decision_sample(pairs, max_decisions=cap)
+                self.assertEqual(plan.metadata["question_allocation"], "equal_with_capacity")
+                self.assertEqual(plan.metadata["within_cell_sampling"], "systematic_session_blocks")
+                self.assertEqual(tuple(row["selected"] for row in plan.metadata["strata"]), counts)
+                self.assertAlmostEqual(sum(plan.episode_weights.values()), 100)
+        for sizes in product(range(1, 7), repeat=3):
+            for cap in range(3, sum(sizes) + 1):
+                alloc = _decision_question_quotas(dict(enumerate(sizes)), cap)
+                self.assertEqual(sum(alloc.values()), cap)
+                for i, n in alloc.items():
+                    self.assertTrue(1 <= n <= sizes[i])
+                    if n < sizes[i]:
+                        self.assertLessEqual(max(alloc.values()), n + 1)
+
+    def test_systematic_draw_has_exact_equal_point_probabilities(self):
+        for n in range(1, 33):
+            for q in range(1, n + 1):
+                counts = Counter()
+                for offset in range(n):
+                    indices = _systematic_indices(n, q, offset)
+                    self.assertEqual(len(indices), q)
+                    self.assertEqual(len(set(indices)), q)
+                    counts.update(indices)
+                self.assertEqual(counts, Counter(dict.fromkeys(range(n), q)))
+
+    def test_equal_session_blocks_spread_and_keep_joint_probabilities(self):
+        pairs = arc_population([["decision_fork"]] * 8)
+        for view, record in pairs:
+            ep, = record["episodes"]
+            ep["u_end"] = 4
+            ep["events"] = [{"event_type": "decision_fork", "target": f"choice-{i}",
+                             "turn_indices": [i]} for i in range(1, 5)]
+        weights = {view.target_key: 2 + i for i, (view, _) in enumerate(pairs)}
+        rosters = set()
+        for salt in ("a", "b", "c", "d"):
+            plan = plan_decision_sample(pairs, max_decisions=8, salt=salt, session_weights=weights)
+            rerun = plan_decision_sample(reversed(pairs), max_decisions=8, salt=salt, session_weights=weights)
+            self.assertEqual(plan, rerun)
+            self.assertEqual(len(plan.selected_ids), 8)
+            self.assertEqual(len(plan.selected_points), 8)
+            for view, record in pairs:
+                ep, = record["episodes"]
+                cutoff, = plan.selected_points[ep["ep_uid"]]
+                uid = f"{ep['ep_uid']}/decision/{cutoff}"
+                self.assertEqual(plan.episode_weights[uid], weights[view.target_key] * 4)
+            rosters.add(frozenset(plan.selected_ids))
+        self.assertGreater(len(rosters), 1)
+
+    def test_tiny_decision_budget_pools_leaves_with_positive_support(self):
+        pairs = arc_population([[e] for e in EVENT_TO_CHECKS for _ in range(5)])
+        for cap in range(1, 12):
+            plan = plan_decision_sample(pairs, max_decisions=cap)
+            self.assertEqual(plan.metadata["question_allocation"], "pooled_proportional")
+            self.assertEqual(len(plan.selected_ids), cap)
+            self.assertAlmostEqual(sum(plan.episode_weights.values()), len(pairs))
+            strata = plan.metadata["strata"]
+            self.assertEqual(sum(row["population"] for row in strata), len(pairs))
+            for row in strata:
+                self.assertGreater(row["probability"], 0)
+                self.assertEqual(row["probability"], row["selected"] / row["population"])
 
     def test_rare_dimensions_multidimension_and_actual_joint_weights(self):
         pairs = arc_population([["revision_feedback"]] * 600 + [["agent_drift_or_stall"]] * 8
@@ -194,7 +264,7 @@ class EpisodeSamplingTests(unittest.TestCase):
         self.assertEqual(dimension["n"], 51)
         self.assertAlmostEqual(dimension["effective_n"], 1.0)
         self.assertIsNone(dimension["raw_score_pct"])
-        self.assertEqual(dimension["credit_score_pct"], 12.5)
+        self.assertEqual(dimension["credit_score_pct"], 20)
 
     def test_dimension_capped_subcheck_weights_and_inverse_variance(self):
         for count, expected_score, expected_neff in ((1, 1 / 9, 81 / 2.6), (10, 0.5, 32)):
@@ -261,19 +331,24 @@ class GraduationContractTests(unittest.TestCase):
         seven = aggregate_scores(*scored_rows(["D4-C1"] * 7))
         eight = aggregate_scores(*scored_rows(["D4-C1"] * 8, "FAIL"))
         self.assertIsNone(seven["dimensions"]["D4"]["raw_score_pct"])
-        self.assertEqual(seven["dimensions"]["D4"]["credit_score_pct"], 87.5)
-        self.assertEqual(seven["composite"]["final_score_pct"], 17.5)
+        self.assertEqual(seven["dimensions"]["D4"]["credit_score_pct"], 100)
+        self.assertEqual(seven["composite"]["final_score_pct"], 20)
         self.assertEqual(eight["dimensions"]["D4"]["raw_score_pct"], 0)
         self.assertEqual(eight["composite"]["final_score_pct"], 0)
 
-    def test_blind_spot_is_excluded_from_composite_denominator(self):
+    def test_web_source_gap_cannot_remove_a_dimension_from_the_mean(self):
         l2, l3 = scored_rows(["D4-C1"] * 8)
         l3 = [{**l3[0], "source_blind_spots": ["d5_projects_or_custom_instructions_not_in_export"]}]
         report = aggregate_scores(l2, l3)
-        self.assertEqual(report["composite"]["blind_spot_dimensions"], ["D5"])
-        self.assertEqual(report["composite"]["final_score_pct"], 25)
+        self.assertEqual(report["coverage"]["d5_blind_spot_sessions"], 1)
+        self.assertEqual(report["composite"]["blind_spot_dimensions"], [])
+        self.assertEqual(report["composite"]["final_score_pct"], 20)
         self.assertEqual(report["dimensions"]["D1"]["credit_score_pct"], 0)
-        self.assertIsNone(report["dimensions"]["D5"]["credit_score_pct"])
+        self.assertEqual(report["dimensions"]["D5"]["credit_score_pct"], 0)
+        self.assertIsNone(report["dimensions"]["D5"]["raw_score_pct"])
+        self.assertEqual(report["dimensions"]["D5"]["fail"], 0)
+        self.assertFalse(report["dimensions"]["D5"]["source_blind_spot"])
+        self.assertEqual(report["composite"]["total_valid_checks"], 8)
 
     def test_execution_gate_on_each_phase_and_capture_priority(self):
         l2, l3 = scored_rows(["D4-C1"] * 8)

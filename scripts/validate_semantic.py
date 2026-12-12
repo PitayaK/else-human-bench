@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Automated validation harness for Phase 2:
-1. `calibrate`: run real LLM L2 + L3 across all 14 calibration sample groups (19 cases)
+1. `calibrate`: run real LLM L2 + L3 across all calibration sample groups
    in `docs/CALIBRATION_SAMPLES.json`, checking stage accuracy, event recall, verdict
    agreement, and all 4 zero-regression guards.
 2. `dual-holdout`: run two independent real LLM annotators blindly on a stratified
@@ -28,9 +28,9 @@ from semantic.context_builder import SnapshotEvidence, SessionView, build_calibr
 from semantic.l2_segmenter import segment_session
 from semantic.l3_judge import judge_session
 from semantic.llm_client import LLMBackend, create_backend
-from semantic.pipeline import evaluate_session_views
-from semantic.schemas import normalize_target
-from semantic.scoring import aggregate_scores, render_profile_markdown
+from semantic.pipeline import _extract_d5_session_context, evaluate_session_views
+from semantic.repeated_inputs import index_repeated_inputs
+from semantic.schemas import CHECKS, VERDICT_POINTS, normalize_target
 
 
 def _iter_calibration_cases(cal_path: Path) -> list[tuple[dict, dict | None, str]]:
@@ -125,7 +125,11 @@ def _evaluate_calibration_case(
         cid = exp_c["check_id"]
         exp_v = exp_c["verdict"]
         found = pred_checks.get(cid) or []
-        matched = any(_verdict_matches(exp_v, c["verdict"]) for c in found)
+        matched = any(
+            _verdict_matches(exp_v, c["verdict"])
+            and (not exp_c.get("target") or normalize_target(exp_c["target"]) == normalize_target(c.get("target", "")))
+            for c in found
+        )
         check_results.append(
             {
                 "check_id": cid,
@@ -252,7 +256,9 @@ def run_calibrate(
         json.dumps(redact_data(summary), ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
     md_lines = [
-        "# Phase 2 校准集验收报告（14 组 / 19 用例）",
+        f"# Phase 2 校准集验收报告（{len(results)} 用例）",
+        "",
+        "旧样卷的 PASS 同时接受 BASIC 和 STRONG。此项只检验旧标尺，无法验证三档之间的区分。",
         "",
         f"- **评判模型**：`{summary['judge_model']}`",
         f"- **L2 阶段准确率**：`{stage_acc*100:.1f}%`（目标 `>= 90%`）",
@@ -329,6 +335,58 @@ def _match_events(reference: list[dict], prediction: list[dict], *, tolerance: i
             "false_positive": len(prediction) - matched, "duplicate_predictions": duplicates}
 
 
+def _boundary_hits(a: list[int], b: list[int], tolerance: int) -> int:
+    """Maximum number of ordered one-to-one boundary pairs within tolerance."""
+    i = j = hits = 0
+    while i < len(a) and j < len(b):
+        if a[i] < b[j] - tolerance:
+            i += 1
+        elif b[j] < a[i] - tolerance:
+            j += 1
+        else:
+            hits += 1
+            i += 1
+            j += 1
+    return hits
+
+
+def _paired_checks(run_a: dict, run_b: dict) -> dict:
+    """Compare only unambiguous same-session, same-object and same-cutoff opportunities."""
+    def index(run):
+        cutoffs = {(tuple(s["session_key"]), c["candidate_id"]): max(c["event_turn_indices"])
+                   for s in run["l2_sessions"] for ep in s["episodes"] for c in ep.get("candidate_checks", [])}
+        found = {cid: defaultdict(list) for cid in CHECKS}
+        for session in run.get("l3_sessions", []):
+            skey = tuple(session["session_key"])
+            for ep in session["episodes"]:
+                for bucket in ("checks", "excluded_model_only", "not_triggered"):
+                    for c in ep.get(bucket, []):
+                        cutoff = ep.get("decision_cutoff") or cutoffs.get((skey, c.get("candidate_id")))
+                        identity = (skey, normalize_target(c["target"]), cutoff)
+                        found[c["check_id"]][identity].append(c)
+        return found
+
+    left, right = index(run_a), index(run_b)
+    result = {}
+    for cid, a in left.items():
+        b = right[cid]
+        matches = [(a[key][0], b[key][0]) for key in a.keys() & b.keys()
+                   if key[-1] is not None and len(a[key]) == len(b[key]) == 1]
+        transitions = Counter((x["verdict"], y["verdict"]) for x, y in matches)
+        deltas = [VERDICT_POINTS[y["verdict"]] - VERDICT_POINTS[x["verdict"]] for x, y in matches
+                  if x["verdict"] in VERDICT_POINTS and y["verdict"] in VERDICT_POINTS]
+        result[cid] = {
+            "paired": len(matches), "unpaired_a": sum(map(len, a.values())) - len(matches),
+            "unpaired_b": sum(map(len, b.values())) - len(matches),
+            "same_verdict": sum(n for (v, w), n in transitions.items() if v == w),
+            "same_attribution": sum(x["actor_attribution"] == y["actor_attribution"] for x, y in matches),
+            "both_scored": len(deltas), "same_tier": deltas.count(0),
+            "mean_b_minus_a_pp": round(100 * sum(deltas) / len(deltas), 2) if deltas else None,
+            "transitions": {f"{v}->{w}": n for (v, w), n in sorted(transitions.items())},
+        }
+    return result
+
+
 def _compare_dual_runs(run_a: dict, run_b: dict) -> dict:
     """Compute the 4 hard dual-annotator metrics from `docs/L2_SEGMENTER_SPEC.md` §7."""
     l2_a = {tuple(s["session_key"]): s for s in run_a["l2_sessions"]}
@@ -344,40 +402,42 @@ def _compare_dual_runs(run_a: dict, run_b: dict) -> dict:
     s3_s4_confusions = 0
 
     event_counts = Counter(dict.fromkeys(("matched", "missed", "false_positive", "duplicate_predictions"), 0))
+    exact_cutoffs = 0
     for key in sorted(l2_a.keys() | l2_b.keys()):
         def events(records):
             return [event for ep in records.get(key, {}).get("episodes", []) for event in ep.get("events", [])]
-        event_counts.update(_match_events(events(l2_a), events(l2_b)))
+        left, right = events(l2_a), events(l2_b)
+        event_counts.update(_match_events(left, right))
+
+        def decision_counts(rows):
+            return Counter((ev["event_type"], normalize_target(ev["target"]), max(ev["turn_indices"]))
+                           for ev in rows)
+
+        exact_cutoffs += sum((decision_counts(left) & decision_counts(right)).values())
     hits, missed, false_positives = (event_counts[k] for k in ("matched", "missed", "false_positive"))
 
-    for skey in sorted(set(l2_a) & set(l2_b)):
-        eps_a = l2_a[skey]["episodes"]
-        eps_b = l2_b[skey]["episodes"]
+    for skey in sorted(l2_a.keys() | l2_b.keys()):
+        eps_a = l2_a.get(skey, {}).get("episodes", [])
+        eps_b = l2_b.get(skey, {}).get("episodes", [])
 
-        # Internal boundaries (start of each episode after the first).
-        bounds_a = [ep["u_start"] for ep in eps_a[1:]]
-        bounds_b = [ep["u_start"] for ep in eps_b[1:]]
-        for b in bounds_a:
-            boundary_total += 1
-            if b in bounds_b:
-                boundary_exact_hits += 1
-                boundary_tol1_hits += 1
-            elif any(abs(b - bb) <= 1 for bb in bounds_b):
-                boundary_tol1_hits += 1
-        for b in bounds_b:
-            boundary_total += 1
-            if b in bounds_a:
-                boundary_exact_hits += 1
-                boundary_tol1_hits += 1
-            elif any(abs(b - ba) <= 1 for ba in bounds_a):
-                boundary_tol1_hits += 1
+        # Gap transitions are fixed by the evidence projection, not a judge decision.
+        def boundaries(episodes):
+            return [curr["u_start"] for prev, curr in zip(episodes, episodes[1:])
+                    if prev["stage"] is not None and curr["stage"] is not None]
+
+        bounds_a, bounds_b = boundaries(eps_a), boundaries(eps_b)
+        boundary_total += len(bounds_a) + len(bounds_b)
+        boundary_exact_hits += 2 * _boundary_hits(bounds_a, bounds_b, 0)
+        boundary_tol1_hits += 2 * _boundary_hits(bounds_a, bounds_b, 1)
 
         # Per-turn stage agreement & S3/S4 confusion rate.
         stage_a = {t: ep["stage"] for ep in eps_a for t in range(ep["u_start"], ep["u_end"] + 1)}
         stage_b = {t: ep["stage"] for ep in eps_b for t in range(ep["u_start"], ep["u_end"] + 1)}
         for t in sorted(set(stage_a) & set(stage_b)):
-            turn_total += 1
             sa, sb = stage_a[t], stage_b[t]
+            if sa is None and sb is None:
+                continue
+            turn_total += 1
             if sa == sb:
                 turn_stage_match += 1
             if sa in {"S3", "S4"} or sb in {"S3", "S4"}:
@@ -400,15 +460,21 @@ def _compare_dual_runs(run_a: dict, run_b: dict) -> dict:
     return {
         "sessions_compared": len(set(l2_a) & set(l2_b)),
         "turns_compared": turn_total,
-        "boundary_exact_agreement": round(boundary_exact_hits / boundary_total, 4) if boundary_total else 1.0,
-        "boundary_tol1_agreement": round(boundary_tol1_hits / boundary_total, 4) if boundary_total else 1.0,
-        "turn_stage_agreement": round(turn_stage_match / turn_total, 4) if turn_total else 1.0,
-        "s3_s4_confusion_rate": round(s3_s4_confusions / s3_s4_turns, 4) if s3_s4_turns else 0.0,
+        "boundaries_a_plus_b": boundary_total, "s3_s4_turns": s3_s4_turns,
+        "paired_checks": _paired_checks(run_a, run_b),
+        "boundary_exact_agreement": round(boundary_exact_hits / boundary_total, 4) if boundary_total else None,
+        "boundary_tol1_agreement": round(boundary_tol1_hits / boundary_total, 4) if boundary_total else None,
+        "turn_stage_agreement": round(turn_stage_match / turn_total, 4) if turn_total else None,
+        "s3_s4_confusion_rate": round(s3_s4_confusions / s3_s4_turns, 4) if s3_s4_turns else None,
         "event_matches": {**dict(event_counts), "reference": "annotator_a", "turn_tolerance": 1,
+                          "exact_cutoff_matches": exact_cutoffs,
+                          "exact_cutoff_recall": round(exact_cutoffs / (hits + missed), 4) if hits + missed else None,
+                          "exact_cutoff_precision": round(exact_cutoffs / (hits + false_positives), 4) if hits + false_positives else None,
                           "recall": round(hits / (hits + missed), 4) if hits + missed else None,
                           "precision": round(hits / (hits + false_positives), 4) if hits + false_positives else None},
         "dimension_score_drift_pp": dim_drifts,
-        "max_dimension_drift_pp": max(numeric_drifts) if numeric_drifts else 0.0,
+        "max_dimension_drift_pp": max(numeric_drifts) if numeric_drifts else None,
+        "dimensions_compared": len(numeric_drifts),
         "composite_raw_drift_pp": comp_drift,
     }
 
@@ -424,9 +490,10 @@ def select_stratified_holdout(
     manifest_items: list[dict] = []
 
     def _pick_from(snap_dir: Path, cohort: str, targets: list[tuple[str, callable]]) -> None:
-        all_sessions, _, snapshot_sha = load_snapshot_sessions(snap_dir)
+        all_sessions, raw_telemetry, snapshot_sha = load_snapshot_sessions(snap_dir)
         evidence = SnapshotEvidence(snap_dir)
         owners = index_session_turns(all_sessions)
+        repeated_inputs = index_repeated_inputs(all_sessions)
         used = set()
         for label, pred in targets:
             for s in all_sessions:
@@ -435,7 +502,9 @@ def select_stratified_holdout(
                     continue
                 if pred(s):
                     used.add(k)
-                    view = build_session_view(all_sessions, s, owners_by_event=owners, evidence=evidence)
+                    view = build_session_view(all_sessions, s, owners_by_event=owners, evidence=evidence,
+                                              repeated_inputs=repeated_inputs,
+                                              d5_context=_extract_d5_session_context(raw_telemetry, *k))
                     picked_views.append(view)
                     manifest_items.append(
                         {
@@ -462,7 +531,7 @@ def select_stratified_holdout(
         ][: per_cohort_limit + 2],
     )
 
-    if friend_snapshot and (friend_snapshot / "canonical_sessions.jsonl").is_file():
+    if friend_snapshot is not None:
         _pick_from(
             friend_snapshot,
             "user_b_friend",
@@ -492,66 +561,74 @@ def run_dual_holdout(
 ) -> dict:
     output_dir.mkdir(parents=True, exist_ok=True)
     views, manifest_items = select_stratified_holdout(local_snapshot, friend_snapshot)
+    if not views:
+        raise ValueError("No holdout sessions matched the configured strata.")
     holdout_sha = hashlib.sha256(
         json.dumps(manifest_items, ensure_ascii=False, sort_keys=True).encode("utf-8")
     ).hexdigest()[:16]
 
-    print(f"Selected {len(views)} cross-user holdout sessions ({sum(len(v.turns) for v in views)} turns):", flush=True)
+    print(f"Selected {len(views)} holdout sessions ({sum(len(v.turns) for v in views)} turns):", flush=True)
     for item in manifest_items:
         print(f"  - [{item['cohort']}] {item['stratum']}: {item['client']}/{redact_text(item['session_id'])[:12]} ({item['turns']} turns)", flush=True)
 
-    with SemanticCache(output_dir / "holdout_cache.sqlite") as cache:
-        print(f"\n--- Running Annotator A ({redact_text(backend_a.model_id)}) ---", flush=True)
-        run_a = evaluate_session_views(
-            views,
-            backend_a,
-            manifest_sha256=holdout_sha,
-            cache=cache,
-            workers=workers,
-            progress_cb=lambda d, tot, k: print(f"  [A {d}/{tot}] {k}", flush=True),
-        )
-        print(f"\n--- Running Annotator B ({redact_text(backend_b.model_id)}) ---", flush=True)
-        run_b = evaluate_session_views(
-            views,
-            backend_b,
-            manifest_sha256=holdout_sha,
-            cache=cache,
-            workers=workers,
-            progress_cb=lambda d, tot, k: print(f"  [B {d}/{tot}] {k}", flush=True),
-        )
+    # Never share a batch, cache or score across people or between annotators.
+    # Cache separation also makes A vs A a genuine test-retest experiment.
+    groups = defaultdict(list)
+    for view, item in zip(views, manifest_items, strict=True):
+        groups[item["cohort"]].append(view)
 
-    comparison = _compare_dual_runs(run_a, run_b)
-    bundle = {
-        "holdout_manifest": manifest_items,
-        "annotator_a": backend_a.model_id,
-        "annotator_b": backend_b.model_id,
-        "comparison": comparison,
-        "score_report_a": run_a["score_report"],
-        "score_report_b": run_b["score_report"],
-    }
+    def pct(value):
+        return "无可比样本" if value is None else f"{100 * value:.1f}%"
+
+    bundle = {"holdout_manifest": manifest_items, "annotator_a": backend_a.model_id,
+              "annotator_b": backend_b.model_id, "cohorts": {}}
+    md = [
+        "# 留出样本两次独立判定对照", "",
+        f"- A 为 `{redact_text(backend_a.model_id)}`，B 为 `{redact_text(backend_b.model_id)}`。",
+        f"- 共抽取 {len(groups)} 份来源中的 {len(views)} 场会话。按来源分别统计，未验证职业代表性。",
+        "- 两次都能独立出分的维度才计算分差。缺数不能解释成一致。",
+        "- 逐题只配对同一会话、同题、同一规范化对象和相同截止轮的唯一判定。未配对包含对象名差异、漏检和抽样差异。",
+    ]
+    for cohort, cohort_views in groups.items():
+        runs = []
+        for arm, backend in (("a", backend_a), ("b", backend_b)):
+            prefix = f"{cohort}_{arm}"
+            with SemanticCache(output_dir / f"holdout_cache_{prefix}.sqlite") as cache:
+                run = evaluate_session_views(
+                    cohort_views, backend, manifest_sha256=holdout_sha, cache=cache, workers=workers,
+                    progress_cb=lambda d, tot, k: print(f"  [{prefix} {d}/{tot}] {k}", flush=True),
+                )
+            runs.append(run)
+            filename = f"profile_v1_annotator_{arm}.md" if len(groups) == 1 else f"profile_v1_{prefix}.md"
+            (output_dir / filename).write_text(run["profile_markdown"], encoding="utf-8")
+        run_a, run_b = runs
+        comp = _compare_dual_runs(run_a, run_b)
+        group = {"comparison": comp, "score_report_a": run_a["score_report"], "score_report_b": run_b["score_report"]}
+        bundle["cohorts"][cohort] = group
+        if len(groups) == 1:
+            bundle.update(group)  # Backwards-compatible, without pooling different people's scores.
+        events = comp["event_matches"]
+        md.extend([
+            "", f"## {cohort}", "",
+            f"- 对照了 {comp['sessions_compared']} 场、{comp['turns_compared']} 个可比较轮次。",
+            f"- 边界精确一致率 {pct(comp['boundary_exact_agreement'])}，容差一轮 {pct(comp['boundary_tol1_agreement'])}。",
+            f"- 逐轮阶段一致率 {pct(comp['turn_stage_agreement'])}，S3 与 S4 混淆率 {pct(comp['s3_s4_confusion_rate'])}。",
+            f"- 以 A 为参照，事件匹配 {events['matched']} 个，漏检 {events['missed']} 个，多出 {events['false_positive']} 个，其中重复 {events['duplicate_predictions']} 个。",
+            f"- 要求对象、类型和截止轮都相同时，事件匹配 {events['exact_cutoff_matches']} 个，召回率 {pct(events['exact_cutoff_recall'])}，精确率 {pct(events['exact_cutoff_precision'])}。",
+            f"- 综合分差 {comp['composite_raw_drift_pp'] if comp['composite_raw_drift_pp'] is not None else '缺测'}，可比较维度 {comp['dimensions_compared']}/5。下表分差均用百分点。",
+            "", "| 维度 | D1 | D2 | D3 | D4 | D5 |", "|---|---|---|---|---|---|",
+            "| 绝对分差 | " + " | ".join(str(v) if v is not None else "缺测" for v in comp["dimension_score_drift_pp"].values()) + " |",
+            "", "| 题目 | 已配对 | 未配对 A / B | 同归因 | 同档 / 均计分 | 均计分的平均分差 B 减 A |",
+            "|---|---:|---:|---:|---:|---:|",
+        ])
+        for cid, row in comp["paired_checks"].items():
+            gap = row["mean_b_minus_a_pp"]
+            md.append(f"| {cid} | {row['paired']} | {row['unpaired_a']} / {row['unpaired_b']} | "
+                      f"{row['same_attribution']} | {row['same_tier']} / {row['both_scored']} | "
+                      f"{gap if gap is not None else '缺测'} |")
     (output_dir / "dual_holdout_report.json").write_text(
         json.dumps(redact_data(bundle), ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
-    (output_dir / "profile_v1_annotator_a.md").write_text(run_a["profile_markdown"], encoding="utf-8")
-    (output_dir / "profile_v1_annotator_b.md").write_text(run_b["profile_markdown"], encoding="utf-8")
-
-    md = [
-        "# Phase 2 跨用户跨领域真实留出集双模型盲标报告",
-        "",
-        f"- **盲标模型 A**：`{redact_text(backend_a.model_id)}`",
-        f"- **盲标模型 B**：`{redact_text(backend_b.model_id)}`",
-        f"- **留出样本**：{comparison['sessions_compared']} 场真实会话（横跨本机与朋友两套快照、多客户端、含 `metadata_only` 隔离样本），共 {comparison['turns_compared']} 轮",
-        "",
-        "## 四项一致性硬指标",
-        "",
-        f"- **边界一致率（精确 / ±1 轮容差）**：`{comparison['boundary_exact_agreement']*100:.1f}%` / `{comparison['boundary_tol1_agreement']*100:.1f}%`",
-        f"- **逐轮阶段一致率**：`{comparison['turn_stage_agreement']*100:.1f}%`",
-        f"- **S3 / S4 混淆率**：`{comparison['s3_s4_confusion_rate']*100:.1f}%`",
-        f"- **事件逐对象、逐轮一对一匹配（以 A 为参考，容差 ±1 轮）**：检出 {comparison['event_matches']['matched']}，"
-        f"漏检 {comparison['event_matches']['missed']}，误报 {comparison['event_matches']['false_positive']}，"
-        f"其中重复 {comparison['event_matches']['duplicate_predictions']}。",
-        f"- **综合原始分跨模型漂移**：`{comparison['composite_raw_drift_pp']}` 个百分点（各维漂移：`{comparison['dimension_score_drift_pp']}`）",
-    ]
     (output_dir / "dual_holdout_report.md").write_text(redact_text("\n".join(md) + "\n"), encoding="utf-8")
     return bundle
 
@@ -595,13 +672,13 @@ def main(argv: list[str] | None = None) -> int:
     backend_b = create_backend(args.backend_b, model=args.model_b, reasoning_effort=args.effort_b)
     bundle = run_dual_holdout(
         args.local_snapshot,
-        args.friend_snapshot if (args.friend_snapshot and args.friend_snapshot.is_dir()) else None,
+        args.friend_snapshot,
         args.output,
         backend_a,
         backend_b,
         workers=args.workers,
     )
-    print("\nDUAL-HOLDOUT SUMMARY:", json.dumps(bundle["comparison"], ensure_ascii=False, indent=2))
+    print("\nDUAL-HOLDOUT SUMMARY:", json.dumps({k: v["comparison"] for k, v in bundle["cohorts"].items()}, ensure_ascii=False, indent=2))
     return 0
 
 

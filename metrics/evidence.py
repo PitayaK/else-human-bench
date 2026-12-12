@@ -2,6 +2,8 @@
 import re
 from typing import NamedTuple
 
+from parsers.common import launch_receipt
+
 from .facts import instant, normalize_path, paths_for
 
 
@@ -27,7 +29,7 @@ CONTROL = {"updateplan", "todowrite", "todoread", "askuserquestion", "requestuse
 
 _TOOL_REF = re.compile(r"\btools\.([A-Za-z_]\w*)")
 _WRITE_STDIN_CALL = re.compile(r"\btools\.write_stdin\s*\(\s*\{([^}]*)\}\s*\)", re.S)
-_EMPTY_CHARS = re.compile(r"""(?:["']?chars["']?)\s*:\s*(?:""|''|``)(?=\s*[,}])""")
+_EMPTY_CHARS = re.compile(r"""(?:^|,)\s*(?:chars|"chars"|'chars')\s*:\s*(?:""|''|``)(?=\s*(?:,|$))""")
 _SERVER_CMD = re.compile(
     r"(?:^|[;&|\n]\s*)(?:(?:[A-Za-z_]\w*=\S+\s+)*)"
     r"(?:(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:dev|start(?::[\w:-]+)?|preview)\b"
@@ -54,19 +56,6 @@ def _is_empty_write_stdin_wrapper(step):
     return all(_EMPTY_CHARS.search(match.group(1)) for match in calls)
 
 
-def _is_launch_receipt(step):
-    res = step.get("result")
-    text = (res if isinstance(res, str) else
-            res[0].get("text", "") if isinstance(res, list) and res and isinstance(res[0], dict) else "")
-    if isinstance(text, str):
-        head = text[:500]
-        if head.startswith("Script running with cell ID ") or re.search(r"(?m)^Process running with session ID \d+", head):
-            return True
-    if isinstance(res, dict) and res.get("session_id") and res.get("exit_code") is None:
-        return True
-    return False
-
-
 def is_execution(step):
     name = step["tool_name"].rsplit(".", 1)[-1].lower().replace("_", "")
     args = step.get("arguments")
@@ -87,12 +76,13 @@ def interval(started, ended):
 def step_interval(step):
     if not is_execution(step) or step.get("start_observed") is not True:
         return None
-    if step.get("end_observed") is False or _is_launch_receipt(step):
+    name = step["tool_name"].rsplit(".", 1)[-1].lower().replace("_", "")
+    may_launch = name in _SHELL_TOOLS or name in {"exec", "writestdin"}
+    if step.get("end_observed") is False or (may_launch and launch_receipt(step.get("result"))):
         return None
     span = interval(step.get("timestamp"), step.get("ended_at"))
     if span is None:
         return None
-    name = step["tool_name"].rsplit(".", 1)[-1].lower().replace("_", "")
     if span[1] - span[0] > 600 and name in _SHELL_TOOLS and _SERVER_CMD.search(step.get("command") or ""):
         return None
     return span

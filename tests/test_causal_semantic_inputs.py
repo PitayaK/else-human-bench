@@ -7,8 +7,8 @@ from pathlib import Path
 
 from parsers.common import finish_step, make_step
 from semantic.context_builder import _summarize_steps, build_session_view, load_snapshot_sessions, render_decision_history
-from semantic.l2_segmenter import _render_window_prompt
-from semantic.l3_judge import _render_episode_prompt, group_candidates_by_decision
+from semantic.l2_segmenter import _attach_episode_metadata, _render_window_prompt, stitch_window_episodes, valid_l2_episodes
+from semantic.l3_judge import _decision_inputs, _render_episode_prompt, build_candidate_checks, group_candidates_by_decision
 from semantic.schemas import validate_l2_window
 
 
@@ -29,6 +29,77 @@ def episode(first, last, **fields):
 
 
 class CausalEvidenceTests(unittest.TestCase):
+    def test_upstream_request_cannot_reassign_its_cutoff_to_a_different_arc(self):
+        src = session([turn("prior", 1, "Discuss options."), turn("upstream", 2, "Forwarded plan.",
+                       possible_text_sources=[{"kind": "upstream_agent_proposal"}]),
+                       turn("instruction", 3, "Preserve the current URL.")])
+        view = build_session_view([src], src)
+        raw = [{"u_start": 1, "u_end": 1, "stage": "S1", "events": []},
+               {"u_start": 2, "u_end": 3, "stage": "S2", "events": [
+                    {"event_type": "framing_request", "target": "plan", "turn_indices": [1, 2]},
+                    {"event_type": "constrained_change", "target": "URL", "turn_indices": [2, 3]},
+               ]}]
+        arcs = _attach_episode_metadata(view, raw)
+        self.assertTrue(valid_l2_episodes(view, arcs))
+        self.assertEqual([ev["turn_indices"] for ev in arcs[1]["events"]], [[3]])
+        rebuilt = build_candidate_checks(view, {**arcs[1], "events": raw[1]["events"]})
+        self.assertEqual(rebuilt, arcs[1]["candidate_checks"])
+        self.assertEqual([q["check_id"] for q in rebuilt], ["D1-C3"])
+
+    def test_cross_arc_references_survive_window_seam_only_for_their_own_decision(self):
+        source = session([turn(str(i), i, f"Evidence-{i}") for i in range(1, 13)])
+        view = build_session_view([source], source)
+        windows = [
+            (list(range(1, 9)), [episode(1, 8, stage="S1", events=[])]),
+            (list(range(3, 13)), [episode(3, 7, stage="S1", events=[]), episode(8, 12, events=[
+                {"event_type": "decision_fork", "target": "draft", "turn_indices": [3, 8]},
+                {"event_type": "delivery_or_release_gate", "target": "draft", "turn_indices": [4, 11]},
+            ])]),
+        ]
+        arcs = _attach_episode_metadata(view, stitch_window_episodes(windows))
+        self.assertTrue(valid_l2_episodes(view, arcs))
+        current = arcs[-1]
+        first, last = _decision_inputs(view, current, current["candidate_checks"])
+        for item, expected, unrelated in ((first, 3, 4), (last, 4, 3)):
+            cutoff, routing, prompt, visible = item
+            self.assertEqual(routing[0]["event_turn_indices"], [expected, cutoff])
+            self.assertIn(expected, visible)
+            self.assertIn(f"Evidence-{expected}", prompt)
+            self.assertNotIn(f"Evidence-{unrelated}", prompt)
+            self.assertNotIn("Evidence-12", prompt)
+        self.assertNotIn("Evidence-11", first[2])
+
+    def test_referenced_sibling_is_never_exposed_or_advertised_as_evidence(self):
+        source = session([turn("a", 1, "Shared", user_message_id="a"),
+                          turn("b", 2, "Sibling", parent_message_id="a"),
+                          turn("c", 3, "Decision", parent_message_id="a")])
+        view = build_session_view([source], source)
+        arc = episode(3, 3)
+        _, routing, prompt, visible = next(_decision_inputs(view, arc, [{"event_turn_indices": [1, 2, 3]}]))
+        self.assertEqual(visible, {1, 3})
+        self.assertEqual(routing[0]["event_turn_indices"], [1, 3])
+        self.assertNotIn("Sibling", prompt)
+
+    def test_l2_rejects_boolean_turns_and_non_opening_handoffs(self):
+        event = {"event_type": "cross_session_handoff", "turn_indices": [1], "target": "first"}
+        arc = episode(1, 3, is_sim=False, events=[event])
+        self.assertEqual(validate_l2_window({"episodes": [arc]}, [1, 2, 3]), [])
+        for change in ({"u_start": True}, {"events": [{**event, "turn_indices": [True]}]},
+                       {"events": [{**event, "turn_indices": [1, 3]}]}):
+            self.assertTrue(validate_l2_window({"episodes": [{**arc, **change}]}, [1, 2, 3]))
+
+    def test_failed_and_unknown_commands_identify_targets_without_reporting_writes(self):
+        steps = [{"tool_name": "edit_file", "timestamp": ts(1), "ended_at": ts(2), "outcome": outcome,
+                  "write_paths": [f"{outcome}.md"]} for outcome in ("success", "unknown", "error")]
+        source = session([turn("first", 0, "Edit", steps=steps), turn("next", 3, "Review")])
+        view = build_session_view([source], source)
+        for prompt in (_render_window_prompt(view, view.turns), _render_episode_prompt(view, episode(1, 2), [])[0]):
+            self.assertIn('"writes": 1', prompt)
+            self.assertIn("WRITES: success.md", prompt)
+            for outcome in ("unknown", "error"):
+                self.assertIn(f"WRITE_TARGETS_UNCONFIRMED: {outcome}.md", prompt)
+                self.assertNotIn(f"WRITES: {outcome}.md", prompt)
+
     def test_exact_source_receipt_is_not_repeated_in_later_branch_evidence(self):
         step = {"tool_name": "exec_command", "command": "pytest fixture_initial", "outcome": "success",
                 "timestamp": ts(0), "ended_at": ts(1), "result_visible_at": ts(1)}

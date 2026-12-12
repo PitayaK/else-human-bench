@@ -26,6 +26,7 @@ from .canary import (
     probe_l3_candidate,
 )
 from .context_builder import SnapshotEvidence, SessionView, build_session_view, index_session_turns, load_snapshot_sessions
+from .repeated_inputs import d5_cue_keys, index_repeated_inputs
 from .l2_segmenter import (
     L2_BATCH_MAX_SESSIONS,
     pack_l2_work_units,
@@ -50,7 +51,7 @@ from .l3_judge import (
     prompt_sha256 as l3_prompt_sha256,
     slice_l3_rubric,
 )
-from .llm_client import LLMBackend, LLMCallResult, LLMError, _find_binary, subscription_cli_env
+from .llm_client import LLMBackend, LLMCallResult, LLMError, _find_binary, subscription_cli_ready
 from .model_router import detect_available_harnesses
 from .pipeline import _extract_d5_session_context
 from .sampler import (
@@ -148,36 +149,7 @@ class _DictReplayBackend(LLMBackend):
 
 
 def _subscription_cli_ready(harness: str) -> bool:
-    """Use local login status to confirm the CLI can use a subscription; return no account data."""
-    commands = {"codex_cli": ("codex", "login", "status"),
-                "claude_cli": ("claude", "auth", "status", "--json")}
-    command = commands.get(harness)
-    if command is None:
-        return False
-    binary = _find_binary(command[0])
-    if not binary:
-        return False
-    try:
-        proc = subprocess.run(
-            [binary, *command[1:]], env=subscription_cli_env(), stdin=subprocess.DEVNULL,
-            capture_output=True, encoding="utf-8", errors="replace", timeout=5, check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    if proc.returncode != 0:
-        return False
-    if harness == "codex_cli":
-        # Codex versions may write the status line to stderr.
-        lines = (proc.stdout + "\n" + proc.stderr).splitlines()
-        return any(line.strip().casefold() == "logged in using chatgpt" for line in lines)
-    try:
-        status = json.loads(proc.stdout)
-    except ValueError:
-        return False
-    return (isinstance(status, dict) and status.get("loggedIn") is True
-            and status.get("apiProvider") == "firstParty"
-            and status.get("authMethod") in ("claude.ai", "oauth_token", "oauth")
-            and status.get("subscriptionType") in ("pro", "max", "team", "enterprise"))
+    return subscription_cli_ready(harness, find_binary=_find_binary, run=subprocess.run)
 
 
 def preflight_snapshot(
@@ -433,7 +405,8 @@ def _load_selected_views(
     sessions, raw_telemetry, manifest_sha = load_snapshot_sessions(snapshot_dir)
     filtered = sessions
     if session_ids:
-        filtered = [s for s in filtered if s.get("session_id") in session_ids]
+        filtered = [s for s in filtered if s.get("session_id") in session_ids
+                    or f"{s['client']}:{s['session_id']}" in session_ids]
     if clients:
         filtered = [s for s in filtered if s.get("client") in clients]
 
@@ -443,8 +416,10 @@ def _load_selected_views(
         if limit < 0:
             raise ValueError("--limit must be nonnegative")
         filtered = filtered[:limit]
+    repeated_inputs = index_repeated_inputs(sessions)
     plan = plan_semantic_sample(filtered, max_sessions=max_sessions if stratified_sample is None else stratified_sample,
-                                salt=str(sample_seed), force_full=force_full)
+                                salt=str(sample_seed), force_full=force_full,
+                                d5_cues=d5_cue_keys(sessions, raw_telemetry, repeated_inputs))
     selected = plan.selected_sessions
     sampling_meta = {**plan.metadata, "total_snapshot_sessions": len(sessions),
                      "full_snapshot_gap_stats": compute_snapshot_gap_stats(sessions), "selected_sessions": len(selected),
@@ -458,7 +433,7 @@ def _load_selected_views(
         build_session_view(
             sessions,
             s,
-            owners_by_event=owners, evidence=evidence,
+            owners_by_event=owners, evidence=evidence, repeated_inputs=repeated_inputs,
             d5_context=_extract_d5_session_context(raw_telemetry, str(s.get("client")), str(s.get("session_id"))),
         )
         for s in selected
@@ -868,11 +843,12 @@ def import_l2_and_export_l3(
     selected_keys = {tuple(m["session_key"]) for m in manifest["session_meta"].values()}
     evidence = SnapshotEvidence(snapshot_dir)
     owners = index_session_turns(sessions)
+    repeated_inputs = index_repeated_inputs(sessions)
     views_by_key = {
         f"{s['client']}:{s['session_id']}": build_session_view(
             sessions,
             s,
-            owners_by_event=owners, evidence=evidence,
+            owners_by_event=owners, evidence=evidence, repeated_inputs=repeated_inputs,
             d5_context=_extract_d5_session_context(raw_tel, str(s["client"]), str(s["session_id"])),
         )
         for s in sessions
@@ -1199,6 +1175,7 @@ def import_l3_and_score(
         }
 
     sampling_meta = l3_manifest["sampling_meta"]
+    sampling_meta["completed_sessions"] = len(l2_records)
     sampling_meta["episodes"]["completed_episodes"] = valid_eps
     capture_degraded_override = None
     if isinstance(sampling_meta, dict):

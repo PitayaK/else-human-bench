@@ -6,7 +6,7 @@ from collections import Counter, defaultdict
 
 from .context import identity_scope
 from .run_identity import identifier, merge_run_boundary, run_boundary
-from .l1_clean import _signature, _merge_native_turn, instant
+from .l1_clean import _signature, _merge_call, _merge_native_turn, instant
 
 
 def _key(turn):
@@ -61,18 +61,6 @@ def _matched(original, other):
 def _usage_rank(measurement):
     return (bool(measurement.get("is_observed")), measurement.get("total_tokens") or 0,
             bool(measurement.get("is_exact_split")), _digest(measurement))
-
-
-def _merge_call(target, other):
-    """Two observations with the same native call ID in a verified mirror."""
-    merge_run_boundary(target, other)
-    final = {s.get("outcome") for s in (target, other)} & {"success", "error"}
-    if len(final) == 2 or target.get("mirror_outcome_conflict") or other.get("mirror_outcome_conflict"):
-        target.update(outcome="unknown", is_error=False, mirror_outcome_conflict=True)
-    elif final and target.get("outcome") not in final:
-        for field in ("outcome", "is_error", "result", "result_ref", "result_locator", "ended_at", "end_observed"):
-            if field in other:
-                target[field] = other[field]
 
 
 def _mirror_call_coverage(session):

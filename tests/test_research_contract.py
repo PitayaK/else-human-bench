@@ -81,6 +81,20 @@ class ResearchContractTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Inconsistent execution counts"):
             validate_research_submission(record)
 
+    def test_sampling_v5_requires_a_counting_unit_and_honors_the_cap(self):
+        record = read_sample("complete")
+        record["submission_meta"]["bench_versions"].update(
+            l2_spec_version="3.1", l3_rubric_version="3.1", scoring_version="4.1", sampling_design_version=5)
+        episodes = record["capability_profile"]["coverage"]["sampling"]["episodes"]
+        with self.assertRaisesRegex(ValueError, r"sampling\.episodes\.unit$"):
+            validate_research_submission(record)
+        for unit in ("work_arc", "decision_point"):
+            episodes.update(unit=unit, limit=episodes["selected_episodes"])
+            validate_research_submission(record)
+            episodes["limit"] -= 1
+            with self.assertRaisesRegex(ValueError, r"sampling\.episodes\.limit$"):
+                validate_research_submission(record)
+
     def test_inconsistent_counts_and_nonfinite_numbers_are_rejected(self):
         for group, field, value in (
             ("checks", "weighted_fail", 1),

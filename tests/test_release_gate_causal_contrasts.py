@@ -3,7 +3,8 @@ from copy import deepcopy
 import unittest
 
 from semantic.canary import build_canary_case_view, load_canary_suite
-from semantic.l2_segmenter import _attach_episode_metadata, valid_l2_episodes
+from semantic.context_builder import SessionView, TurnView
+from semantic.l2_segmenter import _attach_episode_metadata, stitch_window_episodes, valid_l2_episodes
 from semantic.l3_judge import _decision_inputs, build_candidate_checks
 
 
@@ -30,6 +31,41 @@ class ReleaseGateDecisionInputs(unittest.TestCase):
             self.assertNotIn(event["evidence_note"], prompt)
         self.assertNotIn("model_only_test_must_be_excluded", prompt)
         self.assertNotIn("expected_verdicts", prompt)
+
+    def test_distinct_releases_survive_but_the_same_release_in_two_windows_counts_once(self):
+        view = SessionView("sample", "releases", [
+            TurnView(i, str(i), None, f"Action-{i}", "complete", "scorable") for i in range(1, 11)
+        ])
+
+        def gate(*indices, target="Guide"):
+            return {"event_type": "delivery_or_release_gate", "target": target, "turn_indices": list(indices)}
+
+        def window(start, end, events):
+            return list(range(start, end + 1)), [{"u_start": start, "u_end": end, "stage": "S4", "events": events}]
+
+        # Both windows saw turn 5. L2 also repeats each release under a case variant.
+        windows = [window(1, 7, [gate(4, 5), gate(5, target="guide")]),
+                   window(4, 10, [gate(4, 5), gate(9), gate(8, 9, target="guide")])]
+        arc, = _attach_episode_metadata(view, stitch_window_episodes(windows))
+        self.assertTrue(valid_l2_episodes(view, [arc]))
+        self.assertEqual([ev["turn_indices"] for ev in arc["events"]], [[4, 5], [8, 9]])
+        candidates = build_candidate_checks(view, arc)
+        self.assertEqual(len({c["candidate_id"] for c in candidates}), 4)
+        early, late = _decision_inputs(view, arc, candidates)
+        self.assertEqual((early[0], late[0]), (5, 9))
+        self.assertNotIn("Action-9", early[2])
+        for item in (early, late):
+            self.assertEqual([q["check_id"] for q in item[1]], ["D3-C1", "D3-C3"])
+
+    def test_closing_control_is_removed_before_deduplicating_a_release(self):
+        view, _ = build_canary_case_view(self.case)
+        view.turns[0].user_text = "正式发布。"
+        view.turns[1].user_text = "结束当前会话。"
+        gate = {"event_type": "delivery_or_release_gate", "target": "release", "turn_indices": [1]}
+        arc, = _attach_episode_metadata(view, [{"u_start": 1, "u_end": 2, "stage": "S4",
+                                                "events": [gate, {**gate, "turn_indices": [1, 2]}]}])
+        self.assertEqual([item["turn_indices"] for item in arc["events"]], [[1]])
+        self.assertEqual(len(arc["candidate_checks"]), 2)
 
     def test_identical_short_answer_preserves_the_proposed_action_at_cutoff(self):
         prompts = []

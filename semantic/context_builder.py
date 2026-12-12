@@ -14,6 +14,7 @@ from pipeline.redaction import redact_data, redact_text
 from pipeline.redacted_identity import redact_record
 from pipeline.context import branch_context
 from pipeline.evidence_store import FILENAME as EVIDENCE_STORE_FILENAME, open_store, read_field
+from .repeated_inputs import PriorInputMatch, index_repeated_inputs
 
 AUTO_RULE_FILES = {"claude.md", "agents.md", "gemini.md", "cursorrules", ".cursorrules"}
 # Only recognize a literal test *invocation*. Searching arbitrary tool summaries for a
@@ -61,6 +62,7 @@ class TurnView:
     # The integer is an owned turn index or None for non-counting inherited history.
     prior_evidence: tuple[PriorEvidence, ...] = ()
     as_of_submission: bool = False
+    prior_input_match: str | None = None
 
 
 @dataclass
@@ -377,7 +379,10 @@ def _summarize_steps(steps: list[dict], *, max_highlight: int = 12, evidence: Sn
             if path not in stats["auto_rule_reads_excluded"]:
                 stats["auto_rule_reads_excluded"].append(path)
         skill_reads = [p for p in reads if "skill.md" in p.casefold()]
-        stats["writes"] += len(writes)
+        # write_paths can be extracted from the invocation before there is a
+        # result. A failed or ambiguous command proves only what it targeted.
+        if outcome == "success":
+            stats["writes"] += len(writes)
         arguments = step.get("arguments")
         command = step.get("command")
         if not command and isinstance(arguments, dict):
@@ -484,6 +489,7 @@ def build_session_view(
     *,
     d5_context: dict | None = None,
     owners_by_event: dict[str, dict] | None = None,
+    repeated_inputs: dict[tuple[str, str, int], PriorInputMatch] | None = None,
     evidence: SnapshotEvidence | None = None,
 ) -> SessionView:
     """Materialize each decision against its own branch and submission time.
@@ -493,6 +499,8 @@ def build_session_view(
     """
     client, sid = str(session["client"]), str(session["session_id"])
     turns_raw = session.get("turns") or []
+    if repeated_inputs is None:
+        repeated_inputs = index_repeated_inputs(sessions) if len(sessions) > 1 else {}
     if session.get("context_path"):
         owners = owners_by_event if owners_by_event is not None else index_session_turns(sessions)
         conversation = session
@@ -534,6 +542,10 @@ def build_session_view(
             prior.append(shared_records.setdefault(record, record))
         current.prior_evidence = tuple(prior)
         current.user_text = _fold_confirmed_receipts(current.user_text, receipt_hashes)
+        match = repeated_inputs.get((client, sid, idx))
+        if (match and current.evidence_status == "scorable" and not current.possible_text_sources
+                and current.user_text == turn.get("user_text")):
+            current.prior_input_match = match.description
         # Without a comparable time an old snapshot cannot establish that a gate
         # was resolved by this decision. Human text and pre-submission context remain.
         current.human_gates = [g for g, raw in zip(current.human_gates, path[-1].get("human_gates") or [])
@@ -683,7 +695,7 @@ def _format_compact_steps(turn: TurnView) -> list[str]:
             result = step.get("test_result", "passed" if outcome == "success" else None)
             label = "TEST[ok]" if result == "passed" else f"TEST[{result or 'unconfirmed'}]"
         elif writes:
-            label = "WRITE"
+            label = "WRITE" if outcome == "success" else "WRITE_ATTEMPT"
         elif step.get("skill_reads"):
             label = "SKILL"
             summary = ", ".join(step["skill_reads"])
@@ -699,7 +711,8 @@ def _format_compact_steps(turn: TurnView) -> list[str]:
         if step.get("ordinal") is not None:
             parts.append(f"step={step['ordinal']}")
         if writes:
-            parts.append("WRITES: " + ", ".join(writes))
+            prefix = "WRITES: " if outcome == "success" else "WRITE_TARGETS_UNCONFIRMED: "
+            parts.append(prefix + ", ".join(writes))
         if step.get("test_result"):
             parts.append("test=" + step["test_result"])
         if step.get("diagnostic"):
@@ -727,6 +740,12 @@ def _render_human_content(turn: TurnView) -> str:
         lines.append(f"[STRUCTURED_ANSWER_OR_COMMENTS]: {json.dumps(turn.answer_parts, ensure_ascii=False)}")
     lines.append(f"HUMAN:\n{turn.user_text or '(empty text; see attachments/comments)'}")
     return "\n".join(lines)
+
+
+def repeated_input_notes(turns: list[TurnView]) -> list[str]:
+    """Only reveal relationships to a prior submission, never its text or identity."""
+    return [f"[PRIOR_INPUT_MATCH #{turn.turn_index}] 与另一场较早的真人提交{turn.prior_input_match}。"
+            for turn in turns if turn.prior_input_match]
 
 
 def _render_machine_content(turn: TurnView, assistant_limit: int = 900) -> str:
